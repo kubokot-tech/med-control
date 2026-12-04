@@ -1,5 +1,6 @@
 'use client';
 
+import { clearToken } from './macTouch';
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -52,7 +53,7 @@ export default function MainNav() {
   const moreOnly = more.some((m) => !onRail(m.href) && pathname.startsWith(m.href));
 
   function logout() {
-    localStorage.removeItem('dtc_token');
+    clearToken();
     window.location.href = '/login';
   }
 

@@ -28,7 +28,7 @@ export default function RecoveryCode({ code, onDone, doneLabel }: { code: string
       <div className="msg msg--warning" style={{ lineHeight: 1.5 }}>
         {t.rich('recoveryCode.warning', { b: (c) => <b>{c}</b> })}
       </div>
-      <code style={{ fontSize: 22, letterSpacing: 1, textAlign: 'center', padding: '12px 8px', wordBreak: 'break-all', userSelect: 'all' }}>{code}</code>
+      <div className="recovery-key"><code>{code}</code></div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => navigator.clipboard?.writeText(code).then(() => setCopied(true)).catch(() => {})}>{copied ? t('recoveryCode.copied') : t('recoveryCode.copy')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={download}><Icon name="download" size={18} />{t('recoveryCode.download')}</button>

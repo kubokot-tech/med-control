@@ -40,6 +40,7 @@ export function requireFeature(feature) {
 /** For the interface (GET /edition, no sign-in needed: the login page hides the passkey button with it). */
 export const editionInfo = () => ({
   edition: edition(),
+  platform: platform(),
   unavailable: [
     ...(edition() === 'desktop' ? SERVER_ONLY : []),
     ...(platform() === 'ipad' ? IPAD_ONLY : []),

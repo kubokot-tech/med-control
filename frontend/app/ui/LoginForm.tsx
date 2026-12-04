@@ -7,16 +7,28 @@ import { errorRu } from './api';
 import Icon from './icons';
 import { getToken, signedIn, deviceMark, MIN_PASSWORD } from './labUtils';
 import { useEdition } from './edition';
+import { hasTouchSession, touchAvailable, unlockTouch } from './macTouch';
 import RecoveryCode from './RecoveryCode';
 
 export default function LoginForm() {
   const t = useTranslations('auth');
   const ed = useEdition();
+  const minPassword = ed.flexiblePassword ? 1 : MIN_PASSWORD;
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [preToken, setPreToken] = useState<string | null>(null);
   const [canPasskey, setCanPasskey] = useState(false);
+  const [canTouch, setCanTouch] = useState(false);
+  useEffect(() => {
+    if (ed.flexiblePassword && hasTouchSession()) touchAvailable().then(setCanTouch);
+  }, [ed.flexiblePassword]);
+  async function touchLogin() {
+    setLoading(true); setMsg(null);
+    try { await unlockTouch(); window.location.replace('/'); }
+    catch { setMsg(t('touch.fallback')); }
+    finally { setLoading(false); }
+  }
   // Forgot password: the recovery code from the first-run wizard and a new password
   const [recover, setRecover] = useState(false);
   const [code, setCode] = useState('');
@@ -51,7 +63,7 @@ export default function LoginForm() {
       });
       const vj = await v.json().catch(() => ({}));
       if (!v.ok) { setMsg(errorRu(vj, t('loginForm.keyRejected'))); return; }
-      signedIn(vj);
+      await signedIn(vj);
       window.location.href = '/';
     } catch {
       setMsg(t('connectionError'));
@@ -83,7 +95,7 @@ export default function LoginForm() {
       if (v.status === 401) { setPreToken(null); setMsg(t('loginForm.expired')); return; }
       if (!v.ok) { setMsg(t('loginForm.keyRejectedRetry')); return; }
       const j = await v.json();
-      signedIn(j);
+      await signedIn(j);
       window.location.href = '/';
     } catch {
       setMsg(t('connectionError'));
@@ -120,7 +132,7 @@ export default function LoginForm() {
         await passkeyStep(j.preToken);
         return;
       }
-      signedIn(j);
+      await signedIn(j);
       window.location.href = '/';
     } catch {
       setMsg(t('connectionError'));
@@ -139,7 +151,7 @@ export default function LoginForm() {
       if (r.status === 429) { const sec = Number(j.retryAfterSec || 60); setMsg(t('loginForm.tooManyMin', { n: Math.ceil(sec / 60) })); return; }
       if (r.status === 409 && j.error === 'set_in_env') { setMsg(t('loginForm.setInEnv')); return; }
       if (!r.ok) { setMsg(errorRu(j)); return; }
-      signedIn(j);
+      await signedIn(j);
       setNewCode(j.recoveryCode);
     } catch {
       setMsg(t('connectionError'));
@@ -158,7 +170,7 @@ export default function LoginForm() {
   }
 
   if (recover) {
-    const ok = code.trim().length >= 20 && next.length >= MIN_PASSWORD && next === next2 && !loading;
+    const ok = code.trim().length >= 20 && next.length >= minPassword && next === next2 && !loading;
     return (
       <form onSubmit={onRecover} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="muted" style={{ lineHeight: 1.5 }}>{t('loginForm.recoverIntro')}</div>
@@ -168,13 +180,14 @@ export default function LoginForm() {
         </div>
         <div className="field">
           <label htmlFor="recovery-next">{t('loginForm.newPassword')}</label>
-          <input id="recovery-next" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={MIN_PASSWORD} required />
+          <input id="recovery-next" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={minPassword} required />
         </div>
         <div className="field">
           <label htmlFor="recovery-next2">{t('loginForm.newPassword2')}</label>
           <input id="recovery-next2" type="password" value={next2} onChange={(e) => setNext2(e.target.value)} autoComplete="new-password" required />
         </div>
-        {next.length > 0 && next.length < MIN_PASSWORD && <div className="muted" style={{ fontSize: 13 }}>{t('minLength')}</div>}
+        {ed.flexiblePassword && <div className="muted welcome__note">{t('passwordAdvice')}</div>}
+        {next.length > 0 && next.length < minPassword && <div className="muted" style={{ fontSize: 13 }}>{t('minLength')}</div>}
         {next2.length > 0 && next !== next2 && <div className="muted" style={{ fontSize: 13 }}>{t('mismatch')}</div>}
         <button type="submit" disabled={!ok} className="btn btn--primary btn--lg btn--block">{loading ? t('loginForm.checking') : t('loginForm.changePassword')}</button>
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setRecover(false); setMsg(null); }}>{t('loginForm.backToLogin')}</button>
@@ -199,6 +212,7 @@ export default function LoginForm() {
 
   return (
     <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {canTouch && <button type="button" className="btn btn--primary" disabled={loading} onClick={touchLogin}>{t('touch.login')}</button>}
       {canPasskey && ed.available('passkeys') && (
         <>
           <button type="button" disabled={loading} className="btn btn--primary btn--lg btn--block" onClick={passkeyDirect}>

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { pool } from './db.js';
 import { getSetting, setSetting } from './settings.js';
 import { safeEqual } from './loginGuard.js';
-import { hashPassword, verifyPassword, passwordProblem, envPasswordState } from './password.js';
+import { hashPassword, verifyPassword, accountPasswordError, envPasswordState } from './password.js';
 import { storeSecret } from './config.js';
 import { isValidTz } from './dates.js';
 import { protocolFromPreset, setProtocol } from './protocol.js';
@@ -50,7 +50,8 @@ export const SetupBody = z.object({
 export async function changePassword(current, next) {
   if (credentialsSource() === 'env') { const e = new Error('password is in .env'); e.code = 'set_in_env'; throw e; }
   if (!checkPassword(String(current || ''))) { const e = new Error('wrong password'); e.code = 'invalid_password'; throw e; }
-  if (passwordProblem(next)) { const e = new Error('weak password'); e.code = 'weak_password'; throw e; }
+  const problem = accountPasswordError(next);
+  if (problem) throw Object.assign(new Error(problem), { code: problem });
   if (String(next) === String(current)) { const e = new Error('same password'); e.code = 'same_password'; throw e; }
   await setSetting('auth_password_hash', hashPassword(next));
 }
@@ -59,8 +60,8 @@ export async function changePassword(current, next) {
 export async function completeSetup(input) {
   if (!setupNeeded()) { const e = new Error('setup already done'); e.code = 'setup_done'; throw e; }
   const b = SetupBody.parse(input);
-  const problem = passwordProblem(b.password);
-  if (problem) { const e = new Error('weak password'); e.code = 'weak_password'; throw e; }
+  const problem = accountPasswordError(b.password);
+  if (problem) throw Object.assign(new Error(problem), { code: problem });
   const tz = b.tz || 'Europe/Moscow';
   if (!isValidTz(tz)) { const e = new Error('bad timezone'); e.code = 'bad_timezone'; throw e; }
   if (b.preset && !protocolFromPreset(b.preset)) { const e = new Error('preset not found'); e.code = 'preset_not_found'; throw e; }

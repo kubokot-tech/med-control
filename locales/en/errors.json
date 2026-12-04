@@ -73,6 +73,7 @@
   "preset_not_found": "No such protocol preset",
   "setup_needed": "Complete the first-run setup first: set a password",
   "setup_done": "First-run setup is already complete, sign in with your password",
+  "password_required": "Enter a new password.",
   "weak_password": "Password is too simple. It needs at least 10 characters, not digits only, not a keyboard or alphabet run and not a common password like “password2024”",
   "bad_timezone": "Unknown time zone",
   "set_in_env": "This value is set in .env: change it there and restart gateway",

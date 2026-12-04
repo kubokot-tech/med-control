@@ -111,7 +111,7 @@ export default function FaceLock({ children }: { children: React.ReactNode }) {
       const j = await r.json();
       if (!j.token) { setMsg(t('loginForm.invalid')); return; }
       if (attempt !== generation.current || document.hidden) return;
-      signedIn(j);
+      await signedIn(j);
       setPassword('');
       unlock();
     } catch {

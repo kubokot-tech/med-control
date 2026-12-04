@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Prepares what the Tauri bundle carries (docs/DESKTOP.md, step 3):
- *   src-tauri/binaries/node-<target>[.exe]  the Node runtime, the sidecar (externalBin)
+ *   src-tauri/binaries/node-<target>[.exe]  Windows Node sidecar (macOS uses build/MedControl Node.app)
  *   build/app/gateway                       gateway sources + production node_modules (with PGlite, without native canvas)
  *   build/app/shared, build/app/locales, build/app/db/migrations
  *   build/app/frontend                      the Next standalone server + .next/static + public + launcher
@@ -79,10 +79,25 @@ async function nodeBinary() {
   fresh(out);
   // bsdtar (macOS, Windows 10+) reads both .tar.gz and .zip
   run('tar', ['-xf', archive, '-C', out, `${name}/${t.bin}`, `${name}/LICENSE`], DESKTOP);
-  fs.mkdirSync(BINARIES, { recursive: true });
-  const dest = path.join(BINARIES, `node-${target}${t.ext === 'zip' ? '.exe' : ''}`);
+  const mac = target.endsWith('-apple-darwin');
+  const helper = path.join(BUILD, 'MedControl Node.app');
+  const contents = path.join(helper, 'Contents');
+  const dest = mac ? path.join(contents, 'MacOS', 'node') : path.join(BINARIES, `node-${target}.exe`);
+  if (mac) fresh(helper);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(path.join(out, name, t.bin), dest);
   fs.chmodSync(dest, 0o755);
+  if (mac) {
+    fs.copyFileSync(path.join(DESKTOP, 'src-tauri/node-helper.plist'), path.join(contents, 'Info.plist'));
+    const identity = process.env.APPLE_SIGNING_IDENTITY || '-';
+    const timestamp = identity === '-' ? [] : ['--timestamp'];
+    const touch = path.join(BUILD, 'medcontrol-touch');
+    const arch = target.startsWith('aarch64') ? 'arm64' : 'x86_64';
+    run('xcrun', ['swiftc', '-O', '-target', arch + '-apple-macos11.0', 'native/TouchSession.swift', '-o', touch], DESKTOP);
+    run('codesign', ['--force', '--sign', identity, '--options', 'runtime', ...timestamp, touch], DESKTOP);
+    run('codesign', ['--force', '--sign', identity, '--options', 'runtime', ...timestamp,
+      '--entitlements', path.join(DESKTOP, 'src-tauri/entitlements.plist'), helper], DESKTOP);
+  }
   // Node's own third-party licenses travel with the app (THIRD-PARTY-NOTICES.md)
   fs.mkdirSync(APP, { recursive: true });
   fs.copyFileSync(path.join(out, name, 'LICENSE'), path.join(APP, 'NODE-LICENSE.txt'));
@@ -99,6 +114,10 @@ function gateway() {
   // in the Dockerfile: pdf.js only reads text here.
   run(npm, ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts'], dir);
   fs.rmSync(path.join(dir, 'node_modules', '@napi-rs'), { recursive: true, force: true });
+  // These prebuilds target the Bare runtime. The desktop gateway runs on Node.
+  for (const pkg of ['bare-fs', 'bare-path', 'bare-url']) {
+    fs.rmSync(path.join(dir, 'node_modules', pkg, 'prebuilds'), { recursive: true, force: true });
+  }
   if (!fs.existsSync(path.join(dir, 'node_modules', '@electric-sql', 'pglite'))) fail('PGlite is missing in gateway/node_modules');
   copy(path.join(ROOT, 'shared'), path.join(APP, 'shared'));
   copy(path.join(ROOT, 'locales'), path.join(APP, 'locales'));
@@ -146,7 +165,7 @@ function noNativeModules() {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.name.endsWith('.node')) found.push(path.relative(APP, p));
+      else if (/\.(node|bare)$/.test(e.name)) found.push(path.relative(APP, p));
     }
   };
   walk(APP);

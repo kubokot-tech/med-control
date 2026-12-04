@@ -1,5 +1,6 @@
 'use client';
 
+import { storeToken } from './macTouch';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { apiJson, errorRu } from './api';
@@ -42,7 +43,7 @@ export default function LocaleCard() {
     setBusy(true); setErr(null);
     try {
       const j = await apiJson<LocaleSettings & { token?: string }>('/api/gateway/settings/locale', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      if (j.token) { try { localStorage.setItem('dtc_token', j.token); } catch { /* private mode */ } }
+      if (j.token) { try { await storeToken(j.token); } catch { /* private mode */ } }
       apply({ language: j.language, prefs: j.prefs, timeZone: j.timeZone });
     } catch (e) { setErr(errorRu(e)); } finally { setBusy(false); }
   }

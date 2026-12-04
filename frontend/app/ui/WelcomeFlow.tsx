@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useTranslations } from 'use-intl';
+import { useMessages, useTranslations } from 'use-intl';
 import Icon from './icons';
 import FileButton from './FileButton';
 import { comparatorOf } from '../../../shared/labBounds.js';
@@ -46,6 +46,7 @@ function outOfRange(rows: SummaryRow[], months: string[]) {
  */
 export default function WelcomeFlow() {
   const t = useTranslations('welcome');
+  const details: Record<string, { labs: string; diary: string }> = useMessages().welcome.protocol.details;
   const ed = useEdition();
   const [ready, setReady] = useState(false);
   const [step, setStep] = useState(0);
@@ -57,6 +58,8 @@ export default function WelcomeFlow() {
   const [diagnosis, setDiagnosis] = useState('');
   const [presets, setPresets] = useState<Preset[]>([]);
   const [preset, setPreset] = useState('');
+  const detailKey = preset.replaceAll('-', '_');
+  const selectedDetails = Object.hasOwn(details, detailKey) ? details[detailKey] : undefined;
   const [savedPreset, setSavedPreset] = useState<string | null>(null); // already stored: «Next» does not load it again over the person's edits
   const [anamnesis, setAnamnesis] = useState('');
   const [extractNote, setExtractNote] = useState<string | null>(null);
@@ -220,10 +223,18 @@ export default function WelcomeFlow() {
             <div><h1 className="welcome__title">{t('protocol.title')}</h1><p className="muted welcome__lead">{t('protocol.lead')}</p></div>
             <div>
               {presets.map((p) => (
-                <label key={p.id} className="choice-row">
-                  <input type="radio" name="preset" checked={preset === p.id} onChange={() => setPreset(p.id)} />
-                  <span><b>{p.name}</b><br /><span className="muted welcome__note">{p.summary}</span></span>
-                </label>
+                <div key={p.id} className={preset === p.id ? 'protocol-option protocol-option--selected' : 'protocol-option'}>
+                  <label className="choice-row">
+                    <input type="radio" name="preset" checked={preset === p.id} onChange={() => setPreset(p.id)} />
+                    <span><b>{p.name}</b></span>
+                  </label>
+                  {preset === p.id && (selectedDetails ? (
+                    <dl>
+                      <dt>{t('protocol.labs')}</dt><dd>{selectedDetails.labs}</dd>
+                      <dt>{t('protocol.diary')}</dt><dd>{selectedDetails.diary}</dd>
+                    </dl>
+                  ) : <p>{p.summary}</p>)}
+                </div>
               ))}
             </div>
             <div className="msg msg--warning welcome__note">{t('protocol.warning')}</div>

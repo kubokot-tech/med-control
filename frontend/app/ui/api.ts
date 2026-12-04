@@ -1,3 +1,4 @@
+import { sessionToken } from './macTouch';
 import { createTranslator } from 'use-intl/core';
 import { apiFetch } from './labUtils';
 import { DEFAULT_LANGUAGE, LANGUAGES, activeLanguage } from '../i18n/messages';
@@ -38,7 +39,7 @@ export async function apiJson<T = any>(path: string, opts?: RequestInit): Promis
 /** Timezone from the JWT (tz claim), default Europe/Moscow. */
 export function userTz(): string {
   try {
-    const t = typeof window !== 'undefined' ? localStorage.getItem('dtc_token') : null;
+    const t = typeof window !== 'undefined' ? sessionToken() : null;
     if (!t) return 'Europe/Moscow';
     const payload = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     return payload.tz || 'Europe/Moscow';

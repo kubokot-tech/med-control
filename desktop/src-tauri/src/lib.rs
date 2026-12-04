@@ -27,6 +27,25 @@ use std::time::{Duration, Instant};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn touch_session(mode: String, input: String) -> Result<String, String> {
+    if !matches!(mode.as_str(), "available" | "enroll" | "seal" | "open") || input.len() > 32768 {
+        return Err("invalid request".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let node = node_path()?;
+        let helpers = node.ancestors().nth(4).ok_or("missing helper directory")?;
+        let mut child = Command::new(helpers.join("medcontrol-touch")).arg(mode)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .spawn().map_err(|_| "unavailable")?;
+        let sent = child.stdin.take().ok_or("missing input")?.write_all(input.as_bytes());
+        let output = child.wait_with_output().map_err(|_| "unavailable")?;
+        if sent.is_err() || !output.status.success() { return Err("unavailable".into()); }
+        String::from_utf8(output.stdout).map_err(|_| "invalid response".into())
+    }).await.map_err(|_| "unavailable".to_string())?
+}
+
 const APP_DIR_NAME: &str = "MedControl";
 
 /// The shell speaks Russian on a Russian system and English everywhere else. The pages inside follow the user's own
@@ -132,10 +151,24 @@ fn web_listener(data: &Path) -> Result<TcpListener, String> {
     }
 }
 
-/// The sidecar Node sits next to the app executable (Tauri strips the target suffix from externalBin).
+/// macOS launches Node from a background-only helper bundle; Windows uses the Tauri sidecar.
 fn node_path() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("no executable folder")?;
+    #[cfg(target_os = "macos")]
+    let node = {
+        let contents = if dir.ends_with("Contents/MacOS") {
+            dir.join("../Helpers")
+        } else {
+            // tauri dev runs the unbundled executable from the Cargo target directory.
+            #[cfg(debug_assertions)]
+            { Path::new(env!("CARGO_MANIFEST_DIR")).join("../build") }
+            #[cfg(not(debug_assertions))]
+            { return Err("Missing macOS app bundle".into()); }
+        };
+        contents.join("MedControl Node.app/Contents/MacOS/node")
+    };
+    #[cfg(not(target_os = "macos"))]
     let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
     if node.exists() { Ok(node) } else { Err(format!("{}: {}", tr("Node не найден", "Node not found"), node.display())) }
 }
@@ -211,6 +244,10 @@ fn start(app: &AppHandle) -> Result<Url, String> {
     let web_port = reserved_web.local_addr().map_err(|e| e.to_string())?.port();
     let gw_port = free_port().map_err(|e| e.to_string())?;
     let app_url = format!("http://127.0.0.1:{web_port}");
+    #[cfg(target_os = "macos")]
+    app.add_capability(tauri::ipc::CapabilityBuilder::new("mac-touch")
+        .local(false).webview("main").remote(format!("{app_url}/*")).permission("allow-touch-session"))
+        .map_err(|e| e.to_string())?;
     WEB_PORT.store(web_port, Ordering::Relaxed);
     let deadline = Instant::now() + START_TIMEOUT;
     let servers = app.state::<Servers>();
@@ -462,7 +499,7 @@ pub fn run() {
         .manage(Servers::default())
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(app_menu);
+    let builder = builder.menu(app_menu).invoke_handler(tauri::generate_handler![touch_session]);
 
     let app = builder
         .setup(|app| {

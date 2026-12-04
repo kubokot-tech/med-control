@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "externalBin": [],
+    "macOS": {
+      "files": {
+        "Helpers/medcontrol-touch": "../build/medcontrol-touch",
+        "Helpers/MedControl Node.app": "../build/MedControl Node.app"
+      }
+    }
+  }
+}

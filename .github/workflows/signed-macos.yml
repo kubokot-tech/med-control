@@ -1,0 +1,174 @@
+name: Signed macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      touch_preview:
+        description: Sign both existing Touch ID test images
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && !inputs.touch_preview
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 90
+    env:
+      IDENTITY: 'Developer ID Application: ProYavlenie-Tech LLC (4K62UU3X37)'
+      NOTARY_PROFILE: MedControl-Notary
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check signing identity and notarization access
+        run: |
+          security find-identity -v -p codesigning | grep -F "$IDENTITY"
+          xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Locate stable Rust on the Mac runner
+        run: |
+          rustup toolchain install stable --profile minimal
+          rust_bin=$(dirname "$(rustup which --toolchain stable rustc)")
+          "$rust_bin/rustc" --version
+          "$rust_bin/cargo" --version
+          echo "$rust_bin" >> "$GITHUB_PATH"
+      - run: npm ci --prefix frontend
+      - run: npm ci --prefix desktop
+      - name: Build and sign Apple Silicon app and image
+        working-directory: desktop
+        run: |
+          APPLE_SIGNING_IDENTITY="$IDENTITY" npm run prepare-app
+          target=aarch64-apple-darwin
+          config=$(node -p 'JSON.stringify({bundle:{macOS:{signingIdentity:process.env.IDENTITY}}})')
+          npm run tauri -- build --target "$target" --bundles dmg --config "$config"
+          bundle="src-tauri/target/$target/release/bundle"
+          images=("$bundle"/dmg/*.dmg)
+          [[ ${#images[@]} == 1 && -f "${images[0]}" ]]
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          image="$GITHUB_WORKSPACE/dist/MedControl-macOS-AppleSilicon.dmg"
+          cp "${images[0]}" "$image"
+          codesign --force --timestamp --sign "$IDENTITY" "$image"
+      - name: Notarize, staple and verify packaged application
+        working-directory: dist
+        run: |
+          image=MedControl-macOS-AppleSilicon.dmg
+          receipt="$RUNNER_TEMP/notary-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$receipt"
+          cat "$receipt"
+          if [[ $(plutil -extract status raw "$receipt") != Accepted ]]; then
+            xcrun notarytool log "$(plutil -extract id raw "$receipt")" --keychain-profile "$NOTARY_PROFILE"
+            exit 1
+          fi
+          xcrun stapler staple "$image"
+          xcrun stapler validate "$image"
+          mount=$(mktemp -d "$RUNNER_TEMP/medcontrol.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/MedControl.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          helper="$app/Contents/Helpers/MedControl Node.app"
+          [[ $(plutil -extract LSBackgroundOnly raw "$helper/Contents/Info.plist") == true ]]
+          for binary in "$app" "$helper/Contents/MacOS/node"; do
+            codesign -dv --verbose=4 "$binary" 2>&1 | grep -Fx "Authority=$IDENTITY"
+          done
+          spctl --assess --type execute --verbose=2 "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedControl-macOS-AppleSilicon-signed
+          path: dist/MedControl-macOS-AppleSilicon.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  touch-preview:
+    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && inputs.touch_preview
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exact outputs of desktop run 47354972392, commit b71dc63.
+        include:
+          - { name: AppleSilicon, arch: arm64, artifact: '15853251778', sha256: '544dff00e38972fea2cbaddcf0dfd3bb193fbf6ada5fb098f0922c87594ded59' }
+          - { name: Intel, arch: x86_64, artifact: '15851772189', sha256: 'fc135bf9673015b2be0832dca30e3cda773454bbba10761f70346101685b40b4' }
+    env:
+      IDENTITY: 'Developer ID Application: ProYavlenie-Tech LLC (4K62UU3X37)'
+      NOTARY_PROFILE: MedControl-Notary
+      ARCH: ${{ matrix.arch }}
+      IMAGE: MedControl-macOS-${{ matrix.name }}.dmg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source, sign and notarize the test image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          security find-identity -v -p codesigning | grep -F "$IDENTITY"
+          xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null
+          work=$(mktemp -d "$RUNNER_TEMP/touch-sign.XXXXXX")
+          mount="$work/mount"
+          mkdir "$mount" "$work/stage"
+          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          curl --retry 3 -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" -o "$work/source.zip"
+          (cd "$work" && echo "$SHA256  source.zip" | shasum -a 256 -c -)
+          unzip -p "$work/source.zip" "$IMAGE" > "$work/source.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$work/source.dmg"
+          app="$work/stage/MedControl.app"
+          ditto "$mount/MedControl.app" "$app"
+          hdiutil detach "$mount"
+          chmod -R u+w "$app"
+          helper="$app/Contents/Helpers/MedControl Node.app"
+          touch_helper="$app/Contents/Helpers/medcontrol-touch"
+          entitlements="$GITHUB_WORKSPACE/desktop/src-tauri/entitlements.plist"
+          for executable in "$app/Contents/MacOS/medcontrol" "$helper/Contents/MacOS/node" "$touch_helper"; do
+            lipo -verify_arch "$ARCH" "$executable"
+          done
+          sign=(codesign --force --timestamp --options runtime --sign "$IDENTITY")
+          "${sign[@]}" "$touch_helper"
+          "${sign[@]}" --entitlements "$entitlements" "$helper"
+          "${sign[@]}" --entitlements "$entitlements" "$app"
+          codesign --verify --deep --strict "$app"
+          ln -s /Applications "$work/stage/Applications"
+          mkdir -p dist
+          image="$GITHUB_WORKSPACE/dist/$IMAGE"
+          hdiutil create -ov -fs HFS+ -volname MedControl -srcfolder "$work/stage" -format UDZO "$image"
+          codesign --force --timestamp --sign "$IDENTITY" "$image"
+          receipt="$work/notary.json"
+          xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$receipt"
+          cat "$receipt"
+          if [[ $(plutil -extract status raw "$receipt") != Accepted ]]; then
+            xcrun notarytool log "$(plutil -extract id raw "$receipt")" --keychain-profile "$NOTARY_PROFILE"
+            exit 1
+          fi
+          xcrun stapler staple "$image"
+          xcrun stapler validate "$image"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image"
+          app="$mount/MedControl.app"
+          codesign --verify --deep --strict "$app"
+          for signed in "$image" "$app" "$app/Contents/Helpers/MedControl Node.app" "$app/Contents/Helpers/medcontrol-touch"; do
+            codesign -dv --verbose=4 "$signed" 2>&1 | grep -Fx "Authority=$IDENTITY"
+          done
+          spctl --assess --type execute --verbose=2 "$app"
+          shasum -a 256 "$image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedControl-TouchID-${{ matrix.name }}-signed
+          path: dist/${{ env.IMAGE }}
+          if-no-files-found: error
+          retention-days: 14

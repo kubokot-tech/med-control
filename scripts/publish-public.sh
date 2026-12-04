@@ -49,6 +49,11 @@ soft() { if [ $DRY = 1 ]; then echo "  ! $* (dry run: continuing)"; else problem
 pgit() { git -C "$WORK/pub" -c user.name="$NAME" -c user.email="$EMAIL" -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 
 echo "Checks"
+MAC_IMAGES=${MACOS_DMG_DIR:?set MACOS_DMG_DIR to the directory containing both notarized release DMGs}
+if ! generated=$(scripts/homebrew-cask.sh "$VERSION" "$MAC_IMAGES") || ! diff -q Casks/medcontrol.rb <(printf '%s\n' "$generated"); then
+  echo "Signed images do not match the release cask." >&2
+  exit 1
+fi
 [ -z "$(git status --porcelain --untracked-files=no)" ] && ok "working tree is clean" || soft "working tree has uncommitted changes"
 git fetch -q origin --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && ok "HEAD is origin/main" || soft "HEAD is not origin/main"
@@ -147,7 +152,7 @@ if [ -z "$NOTES" ]; then
 | Mac с процессором Intel | \`MedControl-macOS-Intel.dmg\` |
 | Windows 10 или 11, 64 бит | \`MedControl-Windows-Setup.exe\` |
 
-Сборки пока без подписи разработчика: при первом запуске система предупредит, что не может проверить программу. Как запустить: [README]($B#скачать-для-компьютера). Установщики появятся ниже через несколько минут после выпуска: их собирает GitHub Actions.
+Образы для Mac подписаны Developer ID и прошли нотарификацию Apple. Установка через Homebrew и порядок запуска на Windows: [README]($B#скачать-для-компьютера). Установщики появятся ниже через несколько минут после выпуска: их собирает GitHub Actions.
 
 Серверная версия собирается из исходников: \`docker compose up -d --build\`, см. [README]($B#как-попробовать-на-сервере).
 
@@ -155,7 +160,7 @@ if [ -z "$NOTES" ]; then
 
 ## English
 
-MedControl $VERSION. The list of changes is in Russian above and in [CHANGELOG.md]($B/blob/main/CHANGELOG.md). Desktop installers for macOS and Windows are attached below; how to start an unsigned build: [README]($B/blob/main/README.en.md#download-for-your-computer).
+MedControl $VERSION. The list of changes is in Russian above and in [CHANGELOG.md]($B/blob/main/CHANGELOG.md). Desktop installers for macOS and Windows are attached below; macOS notarization, Homebrew installation and Windows setup: [README]($B/blob/main/README.en.md#download-for-your-computer).
 
 MedControl is not a medical device and does not replace a doctor: [DISCLAIMER.en.md]($B/blob/main/DISCLAIMER.en.md).
 EOF
@@ -192,16 +197,18 @@ else
   exit 1
 fi
 
+# Stage both DMGs together before starting the tag workflow. An interrupted upload can
+# be retried while the release is still a draft and before an immutable tag exists.
+if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+  [[ $(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft) == true ]]
+  gh release edit "$TAG" --repo "$REPO" --target "$SHA" --title "МедКонтроль $VERSION" --notes-file "$NOTES"
+else
+  gh release create "$TAG" --repo "$REPO" --draft --target "$SHA" --title "МедКонтроль $VERSION" --notes-file "$NOTES"
+fi
+gh release upload "$TAG" "$MAC_IMAGES/MedControl-macOS-AppleSilicon.dmg" "$MAC_IMAGES/MedControl-macOS-Intel.dmg" --repo "$REPO" --clobber
 pgit tag -a "$TAG" -m "МедКонтроль $VERSION" HEAD
 pgit push -q origin "refs/tags/$TAG"
-ok "tag $TAG pushed; the desktop workflow builds the installers"
-if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-  gh release edit "$TAG" --repo "$REPO" --title "МедКонтроль $VERSION" --notes-file "$NOTES" >/dev/null
-else
-  # Not «latest» yet: README download links and installed apps follow releases/latest, so the desktop
-  # workflow marks the release latest only once the installers and latest.json are attached.
-  gh release create "$TAG" --repo "$REPO" --verify-tag --latest=false --title "МедКонтроль $VERSION" --notes-file "$NOTES" >/dev/null
-fi
+gh release edit "$TAG" --repo "$REPO" --draft=false --latest=false
 ok "release: https://github.com/$REPO/releases/tag/$TAG"
 echo "Installers appear on the release in about 15 minutes, then it becomes the latest one:"
 echo "  gh run list --repo $REPO --workflow desktop.yml"

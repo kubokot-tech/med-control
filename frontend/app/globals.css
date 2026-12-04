@@ -934,3 +934,15 @@ a.contact-card__line { color: var(--link); }
 .lab-sample { display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.5; }
 .lab-sample__text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; white-space: pre; overflow: auto; }
 .lab-sample__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.recovery-key { container-type: inline-size; min-width: 0; }
+.recovery-key > code {
+  display: block; box-sizing: border-box; max-width: 100%; padding: 12px 6px;
+  font-family: monospace; font-size: min(22px, 6cqi); letter-spacing: 0;
+  white-space: nowrap; overflow-x: auto; text-align: center; user-select: all;
+}
+.protocol-option { padding: 0 10px; border-bottom: 1px solid var(--border); }
+.protocol-option--selected { background: var(--surface-alt, rgba(55, 119, 190, .07)); border-radius: 8px; }
+.protocol-option dl { margin: 0 0 0 24px; padding-bottom: 10px; }
+.protocol-option dt { font-weight: 600; }
+.protocol-option dd { margin: 2px 0 8px; }

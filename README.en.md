@@ -50,6 +50,8 @@ MedControl will not suit you if you need separate logins for several people (the
 
 Alert thresholds, diary scales and the briefing for the AI come from the treatment protocol; you choose it on first start and change it in Settings. "General lab monitoring" is not tied to a diagnosis or a drug. There are ready examples for hypothyroidism, endometriosis, methotrexate, lenvatinib, chemotherapy, immunotherapy, kidney transplant and haemodialysis. No protocol has been reviewed by a doctor: check the thresholds with yours.
 
+Select a protocol to see which lab results to track and what to record in the diary.
+
 Every screen is described in detail in [docs/OVERVIEW.md](docs/OVERVIEW.md) (Russian).
 
 | | |
@@ -83,13 +85,16 @@ The desktop version runs on one computer, without Docker or a terminal.
 
 Which Mac you have: the Apple menu in the top left corner of the screen → About This Mac. "Chip Apple M…" means Apple, "Processor Intel" means Intel.
 
-The builds are not signed by a developer yet, so on the first start the system warns that it cannot verify the app. This happens with every app that has not been through Apple's and Microsoft's checks.
+**macOS.** Open the DMG, drag MedControl to Applications and launch it from there. Starting in 0.4.4, both Apple Silicon and Intel disk images are Developer ID signed and notarized by Apple.
 
-**macOS**
-1. Open the downloaded `.dmg` and drag MedControl to Applications.
-2. Start MedControl from Applications. macOS says it cannot verify the developer: click Done.
-3. Open System Settings → Privacy & Security, scroll down to the line about MedControl, click Open Anyway and confirm with your Mac password. You only do this once.
-4. If macOS says the app is damaged, open Terminal and run `xattr -cr /Applications/MedControl.app`, then start it again.
+**Install with Homebrew** (from 0.4.4). Homebrew selects the installer for your Mac.
+
+```bash
+brew tap kubokot-tech/med-control https://github.com/kubokot-tech/med-control
+brew install --cask kubokot-tech/med-control/medcontrol
+```
+
+If your Mac has an enrolled fingerprint, you can enable Touch ID when creating your password or later in security settings. Use your MedControl password if you cancel the prompt or your session expires.
 
 **Windows**
 1. Run the downloaded `MedControl-Windows-Setup.exe`.

@@ -29,6 +29,8 @@ Telegram-бот и напоминания — пока приложение от
 причин (`frontend/app/ui/ServerOnly.tsx`). Новая функция, которой не будет на десктопе: ключ в `SERVER_ONLY`,
 `requireFeature` в маршруте, `ServerOnly` или пометка в интерфейсе, строка в таблице выше.
 
+На Mac и Windows можно задать любой непустой пароль. При первом запуске, смене и восстановлении приложение рекомендует длинный уникальный пароль. На сервере и iPad действуют требования к сложности.
+
 ## Как собрать
 
 Нужны Node 22+, Rust (stable, через rustup) и для Windows — WebView2 и инструменты сборки MSVC.
@@ -41,7 +43,7 @@ node scripts/prepare.mjs --target x86_64-apple-darwin && npx tauri build --targe
 ```
 
 `desktop/scripts/prepare.mjs` готовит то, что едет в пакете: Node 22.23.4 с nodejs.org (сверка с `SHASUMS256.txt`)
-в `src-tauri/binaries/node-<target>`, а в `desktop/build/app/`: gateway с production-зависимостями (с PGlite, без нативного
+на macOS в фоновом помощнике `MedControl Node.app`, на Windows в `src-tauri/binaries/node-<target>.exe`, а в `desktop/build/app/`: gateway с production-зависимостями (с PGlite, без нативного
 `@napi-rs/canvas`), `shared/`, `locales/`, `db/migrations`, сборку Next `standalone` со `static` и `public`. Карты исходников и `.d.ts`
 удаляются; если в пакете окажется нативный модуль (`.node`), скрипт останавливается. Раскладка повторяет репозиторий.
 Готовое приложение: `desktop/src-tauri/target/release/bundle/`. Сборки без подписи разработчика. Локальная сборка не делает пакетов обновления: для них нужен ключ проекта, его использует только CI (см. «Обновления»).
@@ -100,7 +102,7 @@ Gateway при `DTC_EXIT_WITH_PARENT=1` по закрытию stdin мягко �
 
 Размер на macOS arm64: `.dmg` около 71 МБ, приложение около 236 МБ (Node 112 МБ, gateway с зависимостями около 130 МБ).
 
-- Node 22 как sidecar Tauri (`externalBin`) под каждую платформу: macOS arm64 и x64, Windows x64.
+- На macOS серверы запускаются из `Contents/Helpers/MedControl Node.app` с флагом `LSBackgroundOnly`. На Windows используется sidecar Tauri (`externalBin`).
 - Ресурсы: `gateway/` с production-зависимостями (`npm ci --omit=dev`: в отличие от Dockerfile, без `--omit=optional`, иначе не будет PGlite;
   нативных модулей нет, `pdfjs` без canvas), `shared/`, `locales/` (их читает gateway), `db/migrations`, сборка Next (словари интерфейса уже внутри неё)
   в режиме `standalone` (`frontend/.next/standalone` + `.next/static` + `public`), файлы wasm PGlite.
@@ -142,7 +144,7 @@ Gateway при `DTC_EXIT_WITH_PARENT=1` по закрытию stdin мягко �
 
 - Имя приложения латиницей: `productName` «MedControl». Окно, меню и сообщения оболочки на русском, если система русская, иначе на английском (`sys-locale`); страницы внутри следуют настройке языка пользователя.
 - GitHub Actions, `.github/workflows/desktop.yml`: собирает macOS arm64, macOS x64 и Windows x64. По тегу `vX.Y.Z` прикладывает установщики к Release этого тега под постоянными именами (`MedControl-macOS-AppleSilicon.dmg`, `MedControl-macOS-Intel.dmg`, `MedControl-Windows-Setup.exe`): ссылки в README вида `releases/latest/download/<имя>` всегда ведут на последнюю версию. Последним выпуск становится только после того, как установщики приложены; пересборка старого тега последним его не делает. Ручной запуск (Actions → desktop → Run workflow) только оставляет установщики артефактами на 14 дней, чтобы проверить ветку.
-- Подписи разработчика и нотаризации пока нет: нужны аккаунт Apple Developer и сертификат для Windows. Приложение для macOS подписано без сертификата (ad-hoc, `signingIdentity: "-"`), с разрешением на JIT для встроенного Node (`entitlements.plist`): без такой подписи macOS называет скачанное приложение повреждённым.
+- Публичные образы Mac с версии 0.4.4 подписываются Developer ID и проходят нотарификацию. Для Windows используется установщик NSIS без Authenticode. Локальная тестовая сборка Mac по умолчанию использует ad-hoc подпись.
   - macOS при первом запуске скажет, что не может проверить разработчика. Разрешить запуск: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Если система всё же пишет «приложение повреждено», снимите карантин после копирования в «Программы»: `xattr -cr /Applications/MedControl.app`.
   - Windows покажет SmartScreen: «Подробнее» → «Выполнить в любом случае».
 - Установщик для Windows один, NSIS (`.exe`). MSI не собирается: WiX не принимает файлы с нелатинскими именами внутри пакета.

@@ -22,9 +22,49 @@
     "diagnosisWhy": "It goes into the header of the doctor report. The name is not sent to AI."
   },
   "protocol": {
-    "title": "What treatment is going on now",
-    "lead": "The protocol sets lab alert thresholds, diary scales and what the AI knows about the treatment.",
-    "warning": "Protocols are examples and have not been reviewed by a doctor. Check the thresholds with the treating doctor."
+    "title": "What would you like to track?",
+    "lead": "Choose a protocol for your treatment. It lists lab results to follow and observations you can record in your diary.",
+    "warning": "These example protocols have not been reviewed by a doctor. Agree with your treating doctor what to track and when to seek help.",
+    "labs": "Lab results to track",
+    "diary": "What to record in your diary",
+    "details": {
+      "generic": {
+        "labs": "Blood counts, liver and kidney markers, and potassium.",
+        "diary": "How you feel, fatigue, pain and sleep quality."
+      },
+      "hypothyroidism": {
+        "labs": "Thyroid-stimulating hormone (TSH).",
+        "diary": "Fatigue, sleep, swelling or tremor if present."
+      },
+      "endometriosis": {
+        "labs": "Hemoglobin and ferritin.",
+        "diary": "Pain, fatigue and sleep quality."
+      },
+      "lenvatinib": {
+        "labs": "Blood counts, liver and thyroid markers, and urine protein.",
+        "diary": "How you feel, appetite, nausea or diarrhea if present."
+      },
+      "chemotherapy": {
+        "labs": "Blood counts and liver and kidney markers.",
+        "diary": "Nausea, mouth sores or neuropathy symptoms if present."
+      },
+      "immunotherapy": {
+        "labs": "Liver, kidney and thyroid markers, glucose and sodium.",
+        "diary": "Rash, itching, diarrhea, cough or shortness of breath if present."
+      },
+      "kidney_transplant": {
+        "labs": "Tacrolimus levels, creatinine, potassium, magnesium, glucose, blood counts and urine protein.",
+        "diary": "Tremor, swelling, fatigue and fever if present."
+      },
+      "hemodialysis": {
+        "labs": "Potassium, hemoglobin, calcium and sodium.",
+        "diary": "Swelling, shortness of breath, cramps, itching and fatigue."
+      },
+      "methotrexate": {
+        "labs": "Blood counts and liver and kidney markers.",
+        "diary": "Joint pain and stiffness, fatigue and nausea."
+      }
+    }
   },
   "anamnesis": {
     "title": "Medical background",

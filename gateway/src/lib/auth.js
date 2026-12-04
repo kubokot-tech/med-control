@@ -291,7 +291,7 @@ export default async function authRoutes(app) {
       await changePassword(req.body?.current, req.body?.next);
     } catch (e) {
       if (e.code === 'invalid_password') { confirmGuard.fail(req.ip); await sleep(500); return reply.code(403).send({ error: 'invalid_password' }); }
-      if (['set_in_env', 'weak_password', 'same_password'].includes(e.code)) return reply.code(e.code === 'set_in_env' ? 409 : 400).send({ error: e.code });
+      if (['set_in_env', 'weak_password', 'password_required', 'same_password'].includes(e.code)) return reply.code(e.code === 'set_in_env' ? 409 : 400).send({ error: e.code });
       throw e;
     }
     confirmGuard.succeed(req.ip);
@@ -322,7 +322,7 @@ export default async function authRoutes(app) {
         await sleep(500);
         return reply.code(403).send({ error: e.code });
       }
-      if (e.code === 'set_in_env' || e.code === 'weak_password') return reply.code(e.code === 'set_in_env' ? 409 : 400).send({ error: e.code });
+      if (e.code === 'set_in_env' || e.code === 'weak_password' || e.code === 'password_required') return reply.code(e.code === 'set_in_env' ? 409 : 400).send({ error: e.code });
       throw e;
     }
     g.succeed();

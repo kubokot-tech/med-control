@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 /** Server or desktop edition (GET /edition). The static iPad build knows its own gaps before the gateway answers. */
-export type Edition = { edition: 'server' | 'desktop'; unavailable: string[] };
+export type Edition = { edition: 'server' | 'desktop'; platform?: 'server' | 'desktop' | 'ipad'; unavailable: string[] };
 const SERVER: Edition = { edition: 'server', unavailable: [] };
 const STATIC_IPAD: Edition = {
   edition: 'desktop',
@@ -29,5 +29,5 @@ function loadEdition(): Promise<Edition> {
 export function useEdition() {
   const [e, setE] = useState<Edition>(cache || INITIAL);
   useEffect(() => { loadEdition().then(setE); }, []);
-  return { edition: e.edition, desktop: e.edition === 'desktop', available: (feature: string) => !e.unavailable.includes(feature) };
+  return { flexiblePassword: e.platform === 'desktop', edition: e.edition, desktop: e.edition === 'desktop', available: (feature: string) => !e.unavailable.includes(feature) };
 }

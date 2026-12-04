@@ -65,3 +65,21 @@ test('a stored password that the present rule would refuse still verifies', () =
   assert.equal(passwordProblem('hunter42'), 'short');
   assert.equal(verifyPassword('hunter42', old), true);
 });
+
+test('only desktop accepts a simple account password', async (t) => {
+  const { accountPasswordError, envPasswordState } = await import('../src/lib/password.js');
+  const previous = process.env.DTC_EDITION;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DTC_EDITION;
+    else process.env.DTC_EDITION = previous;
+  });
+  for (const platform of ['desktop', 'server', 'ipad', 'unknown']) {
+    process.env.DTC_EDITION = platform;
+    for (const password of ['1', 'password', '1234567890']) {
+      assert.equal(accountPasswordError(password), platform === 'desktop' ? null : 'weak_password');
+    }
+    assert.equal(accountPasswordError(''), 'password_required');
+    assert.equal(accountPasswordError('correct horse battery'), null);
+    assert.equal(Boolean(envPasswordState('1').fatal), platform !== 'desktop');
+  }
+});

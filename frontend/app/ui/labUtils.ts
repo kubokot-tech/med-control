@@ -1,3 +1,4 @@
+import { clearToken, sessionToken, storeToken } from './macTouch';
 import { comparatorOf } from '../../../shared/labBounds.js';
 export { rangeFlag as flagFor } from '../../../shared/labBounds.js';
 import type { Format } from '../../../shared/format.js';
@@ -37,15 +38,15 @@ export const MIN_PASSWORD = 10;
 
 export function getToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('dtc_token');
+  return sessionToken();
 }
 
 /**
  * After any sign-in: keep the session token and the «known device» mark (the gateway's sign-in lock then counts only
  * this device's address, so strangers cannot lock the owner out; the mark opens nothing by itself).
  */
-export function signedIn(j: { token: string; device?: string }) {
-  localStorage.setItem('dtc_token', j.token);
+export async function signedIn(j: { token: string; device?: string }) {
+  await storeToken(j.token);
   try { if (j.device) localStorage.setItem('dtc_device', j.device); } catch { /* private mode */ }
 }
 
@@ -61,7 +62,7 @@ export async function apiFetch(path: string, opts?: RequestInit): Promise<Respon
   const res = await fetch(path, { ...opts, headers, cache: 'no-store' });
   if (res.status === 401 && typeof window !== 'undefined' && window.location.pathname !== '/login') {
     // Token expired or invalid: drop it and go to the login page.
-    localStorage.removeItem('dtc_token');
+    clearToken();
     window.location.href = '/login';
   }
   return res;

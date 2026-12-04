@@ -1,6 +1,8 @@
 /** Password hashing (scrypt) and strength rules. Pure: no database, usable in unit tests. */
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
+import { platform } from './edition.js';
+
 export const MIN_PASSWORD_LENGTH = 10;
 
 // The rule of earlier versions: eight characters and not one of these. Kept only to judge DTC_PASSWORD of an existing install.
@@ -108,6 +110,11 @@ export function passwordProblem(p) {
   return null;
 }
 
+export function accountPasswordError(password) {
+  if (typeof password !== 'string' || password.length === 0) return 'password_required';
+  return platform() !== 'desktop' && passwordProblem(password) ? 'weak_password' : null;
+}
+
 /** The rule of earlier versions, for DTC_PASSWORD only: what started an install before must still start it. */
 export function legacyPasswordProblem(p) {
   const s = String(p || '');
@@ -123,7 +130,7 @@ export function legacyPasswordProblem(p) {
  */
 export function envPasswordState(p) {
   if (!p) return { fatal: '', warning: '' };
-  if (legacyPasswordProblem(p)) return { fatal: 'DTC_PASSWORD in .env must be at least 8 characters and not a common word', warning: '' };
+  if (platform() !== 'desktop' && legacyPasswordProblem(p)) return { fatal: 'DTC_PASSWORD in .env must be at least 8 characters and not a common word', warning: '' };
   if (!passwordProblem(p)) return { fatal: '', warning: '' };
   return { fatal: '', warning: `DTC_PASSWORD in .env is weak: shorter than ${MIN_PASSWORD_LENGTH} characters, or a common password, a keyboard run or digits only. It still works, but it is all that keeps the medical records from being guessed: set a longer one in .env and restart the gateway.` };
 }

@@ -5,7 +5,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { getSetting, updateAuthSettings } from './settings.js';
-import { hashPassword, verifyPassword, passwordProblem } from './password.js';
+import { hashPassword, verifyPassword, accountPasswordError } from './password.js';
 import { credentialsSource, USER_ID } from './setup.js';
 
 // Crockford base32: no I, L, O, U; 20 characters = 100 bits
@@ -52,7 +52,8 @@ export async function recoverPassword(code, next) {
   if (!h) throw fail('no_recovery_code');
   const typed = normalizeRecoveryCode(code);
   if (typed.length !== LENGTH || !verifyPassword(typed, h)) throw fail('invalid_recovery_code');
-  if (passwordProblem(next)) throw fail('weak_password');
+  const problem = accountPasswordError(next);
+  if (problem) throw fail(problem);
   return updateAuthSettings(async (client, set) => {
     const current = await client.query("select value from app_settings where key='auth_recovery_hash' for update");
     if (current.rows[0]?.value !== h) throw fail('invalid_recovery_code');

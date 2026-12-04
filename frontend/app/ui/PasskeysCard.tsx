@@ -1,5 +1,6 @@
 'use client';
 
+import { clearToken } from './macTouch';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { startRegistration, browserSupportsWebAuthn } from '@simplewebauthn/browser';
@@ -8,6 +9,7 @@ import { apiFetch } from './labUtils';
 import PasswordChange from './PasswordChange';
 import { useFormat } from './format';
 import { useEdition } from './edition';
+import MacTouchSettings from './MacTouchSettings';
 import ServerOnly from './ServerOnly';
 
 type Passkey = { id: string; name: string; deviceType: string | null; backedUp: boolean; createdAt: string; lastUsedAt: string | null };
@@ -99,6 +101,7 @@ export default function PasskeysCard() {
           <div className="card__title">{t('passkeysCard.password')}</div>
           <PasswordChange />
         </div>
+        {ed.flexiblePassword && <MacTouchSettings />}
         <ServerOnly title={t('passkeysCard.serverOnlyTitle')} feature="passkeys" />
       </>
     );
@@ -142,7 +145,7 @@ export default function PasskeysCard() {
       )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={async () => { if (!window.confirm(t('passkeysCard.logoutAllConfirm'))) return; const r = await apiFetch('/api/gateway/auth/logout-all', { method: 'POST' }); if (r.ok) { localStorage.removeItem('dtc_token'); window.location.href = '/login'; } }}>{t('passkeysCard.logoutAll')}</button>
+        <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={async () => { if (!window.confirm(t('passkeysCard.logoutAllConfirm'))) return; const r = await apiFetch('/api/gateway/auth/logout-all', { method: 'POST' }); if (r.ok) { clearToken(); window.location.href = '/login'; } }}>{t('passkeysCard.logoutAll')}</button>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('passkeysCard.keyName')} maxLength={60} style={{ width: 180 }} />
