@@ -1,9 +1,9 @@
 cask "medcontrol" do
   arch arm: "AppleSilicon", intel: "Intel"
 
-  version "0.4.4"
-  sha256 arm:   "043a1d685f0c0fdb26b9bf5ca911254b001424834fa31c50f37a95d761589e81",
-         intel: "165127377715d2a373f294c2a33fe1d0d1a44cc55962f45c0d9016341e4613ad"
+  version "0.4.5"
+  sha256 arm:   "503638ba26fb0219692dde27730f0f3e64958cd5129222b1e99229bd4e940465",
+         intel: "ae00c9679dc937d105604624249431149b1e205663a926164e2a9461b0d54b5a"
 
   url "https://github.com/kubokot-tech/med-control/releases/download/v#{version}/MedControl-macOS-#{arch}.dmg"
   name "MedControl"

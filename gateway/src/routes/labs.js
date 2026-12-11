@@ -7,6 +7,8 @@ import {
 import { monthPickOrder } from '../lib/labsQuery.js';
 import { classify, entry as catalogEntry, catalog, keyKeys, markerName, markerShort } from '../lib/canonical.js';
 import { commitLabsPdf, commitParsed, commitManual, loadPending, dropPending, commitPdfFailure } from '../lib/labsCommit.js';
+import { recognizeLabPage } from '../lib/ocr.js';
+import { commitLayoutReview } from '../lib/labLayoutReview.js';
 import { firstFilePart } from '../lib/multipart.js';
 import { z } from 'zod';
 import { displayUnit } from '../../../shared/units.js';
@@ -25,14 +27,25 @@ export default async function labsRoutes(app) {
     if (!buf?.length) return reply.code(400).send({ error: buf ? 'empty_file' : 'file_required' });
 
     try {
-      const r = await commitLabsPdf({ userId, buf, filename });
+      const r = await commitLabsPdf({ userId, buf, filename, layoutReview: req.query?.review === 'layout' });
+      if (r.via === 'layout') return r;
       if (r.needsReview) return { ok: false, needsReview: true, sha256: r.sha256, draft: r.draft };
-      return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
+      return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, documentId: r.documentId, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
     } catch (e) {
       const f = commitPdfFailure(e);
       if (f) return reply.code(f.status).send(f.body);
       throw e;
     }
+  });
+
+  app.post('/labs/recognize-page', { preHandler: app.authenticate }, async req => {
+    const { buf } = await firstFilePart(req, [], { files: 1, fileSize: 10 * 1024 * 1024 });
+    return recognizeLabPage(buf);
+  });
+
+  app.post('/labs/commit-layout', { preHandler: app.authenticate }, async (req) => {
+    const { buf, filename, fields } = await firstFilePart(req, ['draft'], { fieldSize: 4 * 1024 * 1024 });
+    return commitLayoutReview({ userId: req.user.sub, buf, filename, draft: fields.draft });
   });
 
   // AI draft after the user's review: edited rows are committed, the pending files removed.
@@ -59,7 +72,7 @@ export default async function labsRoutes(app) {
     if (!pending) return reply.code(404).send({ error: 'pending_not_found', message: 'Черновик не найден, загрузите файл ещё раз' });
     const r = await commitParsed({ userId, buf: pending.buf, filename: pending.draft.filename, parsed: { sha256: b.sha256, source: 'ai_pdf_v1', lab_name: b.lab_name ?? pending.draft.lab_name, doc_date: b.doc_date ?? pending.draft.doc_date, observations: b.observations.map((o) => ({ ...o, result_text: o.result_text ?? (o.result_num != null ? String(o.result_num) : null) })) } });
     await dropPending(b.sha256);
-    return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
+    return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, documentId: r.documentId, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
   });
   app.get('/labs/pending/:sha', { preHandler: app.authenticate }, async (req, reply) => {
     const p = await loadPending(String(req.params?.sha || ''));
@@ -214,7 +227,7 @@ export default async function labsRoutes(app) {
     if (!UUID_RX.test(id)) return reply.code(400).send({ error: 'bad_id' });
 
     const d = await pool.query(
-      `select d.id, d.created_at, d.sha256, d.filename, d.lab_name, d.doc_date, d.source,
+      `select d.id, d.created_at, d.sha256, d.filename, d.lab_name, d.doc_date, d.source, d.review_pages,
               a.mime_type
        from ingest_documents d
        left join attachments a on a.user_id=d.user_id and a.sha256=d.sha256
@@ -225,7 +238,7 @@ export default async function labsRoutes(app) {
     if (!d.rows.length) return reply.code(404).send({ error: 'not_found' });
 
     const obs = await pool.query(
-      `select test_name_raw, result_text, result_num, unit_raw, ref_text_raw, ref_low, ref_high
+      `select test_name_raw, result_text, result_num, unit_raw, ref_text_raw, ref_low, ref_high, source_location
        from ingest_observations_raw
        where document_id=$1
        order by test_name_raw asc`,

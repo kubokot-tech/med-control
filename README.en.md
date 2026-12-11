@@ -1,77 +1,55 @@
 # MedControl
 
-[Русский](README.md)
+[Русский](README.md) · [Project website](https://med-control.app/en/) · [Installation and help](https://med-control.app/en/help/)
 
 **Your whole treatment history, close at hand.**
 
-MedControl gathers lab results, scans, prescriptions and how you feel into one history. It is for people who are monitored or treated over a long time and need to see their values as a trend, not one report at a time.
+MedControl is a free, open-source app for people in long-term treatment, people who have regular checkups, and those who help someone close to them. Bring lab results, scans, prescriptions and notes on how you feel into one place so you can follow changes and prepare for appointments.
 
-The diagnosis can be anything: endometriosis, thyroid disease, an autoimmune condition, cancer, life after a transplant. They have one thing in common: tests and scans repeat for years, prescriptions change, and there are several doctors.
+Your history stays on your own computer or server. You can use the app without a cloud account, a subscription or an AI connection. The app is available in English and Russian.
 
-The program is free and open source. It runs on your own computer or server, and data leaves it only if you connect an AI service, Telegram, a cloud backup or an external AI agent yourself.
-
-> MedControl is not a medical device and does not replace a doctor. AI answers need checking, and the alert thresholds have not been reviewed by a doctor. [What else to know first](#before-you-start).
-
-> **MedControl works in English and Russian:** the interface, the PDF doctor report, exports, the Telegram bot, and AI prompts and answers. You choose the language on the first-run page and in Settings. The detailed documentation in `docs/` is mostly in Russian for now. This README, the code and its comments are in English. Translations are welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+[What it does](#what-it-does) · [Download for your computer](#download-for-your-computer) · [Try it on a server](#how-to-try-it-on-a-server)
 
 <p>
   <img src="docs/screenshots/en/today.jpg" alt="The Today screen: medication check-in, how you feel, event feed" width="64%">
   <img src="docs/screenshots/en/mobile-today.jpg" alt="The Today screen on a phone" width="27%">
 </p>
 
-All screenshots use the demo data of an invented patient.
-
-**[Who it is for](#who-it-is-for) · [What it does](#what-it-does) · [Download for your computer](#download-for-your-computer) · [How to try it on a server](#how-to-try-it-on-a-server)**
+The screenshots use fictional data.
 
 ## Who it is for
 
-- **The person being treated or monitored.** The whole history is close at hand: you no longer carry dates, doses and past results in your head.
-- **Family and friends.** Help someone close to you through treatment without getting lost in lab results, prescriptions and scans. You can keep the history for them.
-- **At the doctor's appointment.** You arrive with a timeline of the treatment and the trends in your values, not with a folder of scattered documents.
+- **If you are in treatment.** Record when doses changed, which tests or scans you had, and what you discussed with your doctor.
+- **If you have regular checkups.** Compare results across months and keep prescriptions and reports within reach.
+- **If you help someone close to you.** Keep their history and prepare a PDF summary for the period they need.
 
-You will recognise your situation if:
-
-- your lab results sit in dozens of PDFs from different labs, in different units;
-- your scans are on discs, the reports in a folder, the prescriptions in messages and discharge summaries;
-- doses have changed, there have been pauses, and you carry the dates in your head;
-- before every visit you work out again what changed since last time and what to ask.
-
-MedControl will not suit you if you need separate logins for several people (there is one user, with no roles, no second patient and no doctor login), a ready-made website with a sign-up form (you install it yourself) or an interface in a language other than English or Russian.
+One installation holds one person's history. You can take a PDF report to an appointment. [How to prepare a history for a new doctor](https://med-control.app/en/resources/new-doctor/)
 
 ## What it does
 
-- **Labs.** A PDF from the lab becomes rows in a "marker × month" table. Units are converted to one, out-of-range values are highlighted, and every marker has a chart.
-- **Medications.** Dose history and pauses, a dosing calendar, a Telegram reminder with "Mark taken" and "Skip" buttons.
-- **Scans and documents.** CT, MRI, ultrasound and X-ray with their reports, discharge summaries and consultations in the medical history. Text from PDFs and scans is extracted on its own and becomes searchable.
-- **Diary.** How you feel, symptoms, blood pressure, weight and temperature: from the website, in one line to Telegram, or from Apple Health.
-- **Alerts.** Rules check every lab result and diary entry. When a value crosses a threshold, you get a notice.
-- **Doctor report.** A PDF for the period you choose: the course of the disease, the treatment, lab and imaging trends, current drugs, questions for the visit. The report does not replace original documents.
-- **AI on your own key.** It reads unfamiliar lab reports, explains results in plain words and prepares questions for the visit. Under every answer you can open "What the model saw": the exact text it received. Without AI everything else works as usual.
-
-Alert thresholds, diary scales and the briefing for the AI come from the treatment protocol; you choose it on first start and change it in Settings. "General lab monitoring" is not tied to a diagnosis or a drug. There are ready examples for hypothyroidism, endometriosis, methotrexate, lenvatinib, chemotherapy, immunotherapy, kidney transplant and haemodialysis. No protocol has been reviewed by a doctor: check the thresholds with yours.
-
-Select a protocol to see which lab results to track and what to record in the diary.
-
-Every screen is described in detail in [docs/OVERVIEW.md](docs/OVERVIEW.md) (Russian).
-
-| | |
+| What you want to do | How MedControl helps |
 |---|---|
-| ![A marker's trend](docs/screenshots/en/labs-series.jpg) | ![Doctor report, first page of the PDF](docs/screenshots/en/report.jpg) |
-| A marker's trend with its reference range | The doctor report as a PDF |
-| ![Medications](docs/screenshots/en/meds.jpg) | ![Symptom diary](docs/screenshots/en/diary.jpg) |
-| Medications: dose history and dosing calendar | Diary: how you feel, blood pressure, weight |
+| Compare lab results | See results from different labs in a monthly table and charts. MedControl converts comparable units and highlights results outside the configured ranges. |
+| Keep track of prescriptions | Record doses and changes, see your schedule, and mark doses and pauses. Telegram reminders are optional. |
+| Keep scans and documents | Add CT, MRI, ultrasound and X-ray records, reports and discharge summaries to your history. Search text from PDFs and recognized scans. Viewing DICOM series requires a configured archive in the server edition. |
+| Record events and how you feel | Keep appointments, procedures and changes in treatment on a timeline. Log symptoms, blood pressure, weight and temperature. Notifications use the thresholds you configure. |
+| Prepare for an appointment | Make a PDF for a chosen period with medical history, treatment, results and questions. Use the New Doctor template for a first appointment or a second opinion. |
 
-## Your history, under your control
+**The AI assistant** is optional. It can help explain changes in results and prepare questions for your doctor. You can see which data the model received under its answer. [How the AI assistant works](https://med-control.app/en/resources/ai-assistant/)
 
-MedControl runs on your own hardware, and its authors have no access to your data. Outside services are connected only if you choose to:
+[App walkthrough in Russian](docs/OVERVIEW.md) · [How to compare lab trends](https://med-control.app/en/resources/lab-trends/) · [Sample doctor report (PDF)](https://med-control.app/examples/doctor-report-en.pdf)
 
-- an AI provider receives the text of requests and the files you send for reading;
-- Telegram receives reminders and whatever you send to the bot;
-- cloud storage receives an encrypted copy;
-- an external AI agent (MCP, off by default) sees what you allow;
-- a sample of a lab report for a new lab is sent only anonymized and only when you choose to send it.
+### Uploading laboratory PDFs
 
-On a server, a copy of the database and files is made every night. All data can be exported as one ZIP at any time, and the archive can be loaded into a new installation. In detail: [what leaves your machine and how backups work](docs/OVERVIEW.md#что-уходит-наружу) (Russian).
+In a build from the current source, MedControl saves results from layouts it knows automatically. For a new layout, it opens a draft alongside the original. It reads pages without selectable text locally. Check the rows, enter the sample collection date and confirm to save.
+
+You can upload several PDFs together. MedControl remembers the queue and edits in the same browser. If you have connected an AI assistant, you can separately choose **Recognize with AI** for an unfamiliar report. [How lab upload works (in Russian)](docs/OVERVIEW.md#загрузить)
+
+## Where your data stays
+
+Your data is stored on your own computer or server. The project authors have no access to your history. If you connect AI, Telegram, cloud backups or an external AI agent, that service receives the data it needs to work.
+
+You can export your history and files as one ZIP and import it into another installation. The server edition also makes a nightly backup. [What connected services receive](https://med-control.app/en/privacy/) · [How to restore your history (in Russian)](docs/RESTORE.md)
 
 ## Download for your computer
 
@@ -137,7 +115,6 @@ The server version needs a computer that is always on: a NAS, a home server or a
 - MedControl is not a medical device. It does not make diagnoses and does not replace a doctor; decisions about treatment are the doctor's.
 - AI answers, lab report reading and unit conversion can go wrong. Check the values against the source PDF, especially from a new lab.
 - The alert thresholds were written by one patient for their own therapy and have not been reviewed by a doctor. No alert does not mean everything is fine. If you feel unwell, go to a doctor, not to the program.
-- Reports from four Russian labs are read without AI: MKNC, Helix, Hadassah (Moscow) and DNKOM. Others are read by the model and you check the rows; without an AI key you enter results by hand. To add your own lab: [docs/LAB-PARSERS.md](docs/LAB-PARSERS.md) (Russian).
 - Maintained by one person in their spare time, with no guarantees or timelines.
 
 Full text: [DISCLAIMER.en.md](DISCLAIMER.en.md).
@@ -146,7 +123,7 @@ Full text: [DISCLAIMER.en.md](DISCLAIMER.en.md).
 
 MedControl began during my own long treatment. I built the program for myself, and its features came from problems I ran into. Over time I thought it could be useful to other people, which is why MedControl is free and open source. [Why I made MedControl](docs/STORY.en.md).
 
-If you use the program, tell me whether it helps you: in [Issues](https://github.com/kubokot-tech/med-control/issues) or by email at [support@med-control.app](mailto:support@med-control.app). Write there too if you would like to support the project. Parsers for new labs and translations are especially welcome. How contributing works: [CONTRIBUTING.md](CONTRIBUTING.md).
+Tell us what helps and what you are missing. Feedback on lab uploads and translations is especially welcome. You can help by giving feedback, contributing to the code or supporting the project financially. [Discuss on GitHub](https://github.com/kubokot-tech/med-control/issues) · [Email us](mailto:support@med-control.app) · [How to contribute](CONTRIBUTING.md)
 
 ## Documentation
 

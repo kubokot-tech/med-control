@@ -4,6 +4,9 @@ import { useState, useRef, useCallback, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'use-intl';
 import LabsReviewPanel, { type Draft } from '../../ui/LabsReviewPanel';
+import LabLayoutReview from '../../ui/LabLayoutReview';
+import { readLabQueue, writeLabQueue, type QueuedPdf } from '../../ui/labReviewQueue';
+import { labDocumentHref } from '../../ui/recordLink';
 import ManualLabEntry from '../../ui/ManualLabEntry';
 import { apiFetch } from '../../ui/labUtils';
 import { errorRu } from '../../ui/api';
@@ -11,7 +14,7 @@ import { LabParserRows, useLabParsers } from '../../ui/LabsParsersCard';
 import LabSampleInvite from '../../ui/LabSampleInvite';
 import FileButton, { rememberFiles } from '../../ui/FileButton';
 
-type FileStatus = 'pending' | 'uploading' | 'done' | 'error' | 'duplicate' | 'review';
+type FileStatus = 'pending' | 'uploading' | 'done' | 'error' | 'duplicate' | 'review' | 'layout';
 
 type Obs = {
   test_name_raw: string;
@@ -27,6 +30,9 @@ type FileEntry = {
   id: string;
   file: File | { name: string; size: number };
   draft?: Draft;
+  documentId?: string;
+  aiAvailable?: boolean;
+  aiBusy?: boolean;
   status: FileStatus;
   step?: string;
   error?: string;
@@ -42,11 +48,75 @@ function UploadInner() {
   const t = useTranslations('labs');
   const parsers = useLabParsers();
   const [files, setFiles] = useState<FileEntry[]>([]);
+  const [activeLayout, setActiveLayout] = useState<string | null>(null);
+  const [queueReady, setQueueReady] = useState(false);
+  const [queueError, setQueueError] = useState(false);
+  const revision = useRef(0);
+  const savedQueue = useRef('');
+  const lastLayout = useRef<string | null>(null);
+  const queueWrites = useRef(Promise.resolve());
+  const [aiEnabled, setAiEnabled] = useState<boolean>();
   const [uploading, setUploading] = useState(false);
   const dragCounter = useRef(0);
   const [dragOver, setDragOver] = useState(false);
 
   const [fileError, setFileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    readLabQueue().then(queue => {
+      if (cancelled) return;
+      revision.current = queue.revision;
+      savedQueue.current = JSON.stringify([queue.active, queue.files.map(({ file, ...entry }) => entry)]);
+      setFiles(previous => [...queue.files, ...previous]);
+      lastLayout.current = queue.files.some(file => file.id === queue.active && file.status === 'layout') ? queue.active : null;
+      setActiveLayout(lastLayout.current);
+    }).catch(() => { if (!cancelled) setQueueError(true); })
+      .finally(() => { if (!cancelled) setQueueReady(true); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!queueReady || queueError) return;
+    const queued: QueuedPdf[] = [];
+    for (const entry of files) {
+      if (!(entry.file instanceof File)) continue;
+      const file = { id: entry.id, file: entry.file };
+      switch (entry.status) {
+        case 'layout':
+          queued.push({ ...file, status: 'layout', sha256: entry.sha256, aiAvailable: entry.aiAvailable, error: entry.error });
+          break;
+        case 'review':
+          if (entry.sha256 && entry.draft) queued.push({ ...file, status: 'review', sha256: entry.sha256, draft: entry.draft });
+          break;
+        case 'error':
+          queued.push({ ...file, status: 'error', error: entry.error });
+          break;
+        case 'uploading':
+        case 'pending':
+          queued.push({ ...file, status: 'pending' });
+          break;
+      }
+    }
+    const resume = activeLayout ?? lastLayout.current;
+    const active = queued.some(file => file.id === resume && file.status === 'layout') ? resume : null;
+    lastLayout.current = active;
+    const key = JSON.stringify([active, queued.map(({ file, ...entry }) => entry)]);
+    if (key === savedQueue.current) return;
+    savedQueue.current = key;
+    queueWrites.current = queueWrites.current.then(async () => {
+      revision.current = await writeLabQueue(revision.current, queued, active);
+    });
+    void queueWrites.current.catch(() => setQueueError(true));
+  }, [files, activeLayout, queueReady, queueError]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch('/api/gateway/ai/status', { signal: controller.signal }).then(async response => {
+      if (response.ok) setAiEnabled((await response.json()).enabled === true);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const sp = useSearchParams();
   useEffect(() => {
@@ -92,6 +162,7 @@ function UploadInner() {
   }, []);
 
   const removeFile = useCallback((id: string) => {
+    setActiveLayout(current => current === id ? null : current);
     setFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
@@ -101,59 +172,69 @@ function UploadInner() {
     );
   }, []);
 
+  const parseEntry = async (entry: FileEntry, useAi = false) => {
+    setFiles(prev => prev.map(f => f.id !== entry.id ? f : useAi
+      ? { ...f, aiBusy: true, error: undefined } : { ...f, status: 'uploading' }));
+
+    try {
+      const fd = new FormData();
+      fd.append('file', entry.file as File);
+      const r = await apiFetch(useAi ? '/api/gateway/labs/commit-pdf' : '/api/gateway/labs/commit-pdf?review=layout', { method: 'POST', body: fd });
+
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(errorRu(j, `HTTP ${r.status}`));
+      }
+
+      const j = await r.json();
+      if (j.via === 'layout') {
+        setFiles(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'layout', sha256: j.sha256, aiAvailable: j.aiAvailable } : f));
+        return entry.id;
+      }
+      if (j.needsReview) {
+        setFiles((prev) => prev.map((f) => (f.id === entry.id ? { ...f, status: 'review', sha256: j.sha256, draft: j.draft } : f)));
+        return;
+      }
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === entry.id
+            ? {
+                ...f,
+                status: j.already ? 'duplicate' : 'done',
+                sha256: j.sha256,
+                inserted: j.inserted,
+                documentId: j.documentId,
+                labName: j.labName || j.lab_name,
+                docDate: j.docDate || j.doc_date,
+              }
+            : f
+        )
+      );
+    } catch (e: any) {
+      const raw = String(e?.message || e);
+      const error = raw === 'file_unread' ? t('upload.readFailed') : raw;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === entry.id
+            ? { ...f, status: useAi ? 'layout' : 'error', error, aiBusy: false }
+            : f
+        )
+      );
+    }
+  };
+
   const uploadAll = async () => {
-    const pending = files.filter((f) => f.status === 'pending');
+    const pending = files.filter(f => f.status === 'pending');
     if (!pending.length) return;
     setUploading(true);
-
-    for (const entry of pending) {
-      setFiles((prev) =>
-        prev.map((f) => (f.id === entry.id ? { ...f, status: 'uploading' } : f))
-      );
-
-      try {
-        const fd = new FormData();
-        fd.append('file', entry.file as File);
-        const r = await apiFetch('/api/gateway/labs/commit-pdf', { method: 'POST', body: fd });
-
-        if (!r.ok) {
-          const j = await r.json().catch(() => ({}));
-          throw new Error(errorRu(j, `HTTP ${r.status}`));
-        }
-
-        const j = await r.json();
-        if (j.needsReview) {
-          setFiles((prev) => prev.map((f) => (f.id === entry.id ? { ...f, status: 'review', sha256: j.sha256, draft: j.draft } : f)));
-          continue;
-        }
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === entry.id
-              ? {
-                  ...f,
-                  status: j.already ? 'duplicate' : 'done',
-                  sha256: j.sha256,
-                  inserted: j.inserted,
-                  labName: j.labName || j.lab_name,
-                  docDate: j.docDate || j.doc_date,
-                }
-              : f
-          )
-        );
-      } catch (e: any) {
-        const raw = String(e?.message || e);
-        const error = raw === 'file_unread' ? t('upload.readFailed') : raw;
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === entry.id
-              ? { ...f, status: 'error', error }
-              : f
-          )
-        );
+    try {
+      let firstLayout: string | undefined;
+      for (const entry of pending) {
+        const layout = await parseEntry(entry);
+        firstLayout ??= layout;
       }
-    }
-
-    setUploading(false);
+      if (firstLayout) setActiveLayout(firstLayout);
+    } finally { setUploading(false); }
   };
 
   const onDragEnter = (e: React.DragEvent) => {
@@ -171,6 +252,7 @@ function UploadInner() {
   };
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    if (!queueReady) return;
     dragCounter.current = 0;
     setDragOver(false);
     if (e.dataTransfer.files.length) {
@@ -193,6 +275,7 @@ function UploadInner() {
       case 'done': return '✅';
       case 'duplicate': return '🔁';
       case 'error': return '❌';
+      case 'layout': return '📄';
       case 'review': return '🤖';
     }
   };
@@ -210,24 +293,27 @@ function UploadInner() {
       case 'done': return t('upload.status.done');
       case 'duplicate': return t('upload.status.duplicate');
       case 'error': return t('upload.status.error');
+      case 'layout': return t('upload.layoutStatus');
       case 'review': return t('upload.status.review');
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <p className="muted" style={{ margin: 0 }}>{t('upload.intro')}</p>
-
       {fileError && (
         <div style={{ color: 'var(--lo-fg)', background: 'var(--lo-bg)', padding: '8px 14px', borderRadius: 8, fontSize: 13, marginBottom: 12 }}>
           {fileError}
         </div>
       )}
 
+      {queueError && <p className="msg msg--error" role="status">{t('upload.queueStorageError')}</p>}
+      {!queueReady && <p className="muted" role="status">{t('upload.restoringQueue')}</p>}
+
       {/* Drop zone */}
       <FileButton
         accept="application/pdf"
         multiple
+        disabled={!queueReady}
         onFiles={addFiles}
         onDragEnter={onDragEnter}
         onDragLeave={onDragLeave}
@@ -243,26 +329,27 @@ function UploadInner() {
           cursor: 'pointer',
           background: dragOver ? 'var(--accent-soft)' : 'var(--surface)',
           transition: 'all 0.2s',
-          marginBottom: 20,
         }}
       >
-        <div style={{ fontSize: 36, marginBottom: 8 }}>📄</div>
-        <div style={{ fontSize: 15, color: 'var(--fg-2)' }}>
-          {dragOver ? t('upload.drop') : t('upload.dropHint')}
-        </div>
-        <div style={{ fontSize: 13, color: 'var(--fg-3)', marginTop: 4 }}>
-          {t('upload.parsers')}
-        </div>
+        <span className="btn btn--primary">{dragOver ? t('upload.drop') : t('upload.choosePdf')}</span>
+        <div className="muted" style={{ marginTop: 8 }}>{t('upload.dropHint')}</div>
       </FileButton>
 
-      {files.length === 0 && parsers?.available && parsers.parsers.length > 0 && (
+      <div className="muted">
+        <p style={{ margin: '0 0 4px' }}>{t('upload.parsers')}</p>
+        <p style={{ margin: '0 0 4px' }}>{t('upload.queueHelp')}</p>
+        <p style={{ margin: 0 }}>{t('upload.aiHelp')}</p>
+      </div>
+
+      {files.length === 0 && parsers && (
         <details className="card parsers-details">
-          <summary>{t('upload.parsersTitle', { n: parsers.parsers.length })}</summary>
-          <LabParserRows parsers={parsers.parsers} />
+          <summary>{parsers.available && parsers.parsers.length
+            ? t('upload.parsersTitle', { n: parsers.parsers.length })
+            : t('upload.parserHelp')}</summary>
+          {parsers.available && parsers.parsers.length > 0 && <LabParserRows parsers={parsers.parsers} />}
+          <LabSampleInvite send={!!parsers.samples?.send} />
         </details>
       )}
-
-      {files.length === 0 && parsers && <LabSampleInvite send={!!parsers.samples?.send} />}
 
       {files.length === 0 && <ManualLabEntry />}
 
@@ -288,9 +375,9 @@ function UploadInner() {
               : t('upload.uploadN', { n: pendingCount })}
           </button>
 
-          {!uploading && (
+          {!uploading && doneCount + dupCount > 0 && (
             <button
-              onClick={() => setFiles([])}
+              onClick={() => setFiles(prev => prev.filter(f => f.status !== 'done' && f.status !== 'duplicate'))}
               style={{
                 padding: '8px 16px',
                 fontSize: 14,
@@ -301,7 +388,7 @@ function UploadInner() {
                 color: 'var(--fg-2)',
               }}
             >
-              {t('upload.clear')}
+              {t('upload.clearFinished')}
             </button>
           )}
 
@@ -390,8 +477,9 @@ function UploadInner() {
                   />
                 )}
 
-                {(entry.status === 'pending' || entry.status === 'error') && !uploading && (
+                {(entry.status === 'pending' || entry.status === 'error' || entry.status === 'layout') && !uploading && !entry.aiBusy && (
                   <button
+                    aria-label={t('upload.removeQueuedFile', { name: entry.file.name })}
                     onClick={() => removeFile(entry.id)}
                     style={{
                       padding: '4px 8px',
@@ -407,7 +495,7 @@ function UploadInner() {
                 )}
               </div>
 
-              {entry.status === 'error' && entry.error && (
+              {(entry.status === 'error' || entry.status === 'layout') && entry.error && (
                 <div
                   style={{
                     marginTop: 8,
@@ -423,6 +511,29 @@ function UploadInner() {
                   {entry.error}
                 </div>
               )}
+
+              {entry.status === 'layout' && entry.file instanceof File && entry.sha256 && (
+                <div className="lab-layout-options">
+                  <LabLayoutReview entryId={entry.id} file={entry.file} sha256={entry.sha256} active={activeLayout === entry.id} disabled={uploading || entry.aiBusy}
+                    onOpen={() => setActiveLayout(entry.id)} onClose={() => setActiveLayout(null)}
+                    aiAction={(aiEnabled ?? entry.aiAvailable)
+                      ? <button type="button" className="btn btn--ghost" disabled={uploading || entry.aiBusy}
+                          onClick={() => { setActiveLayout(null); void parseEntry(entry, true); }}>
+                          {t(entry.aiBusy ? 'upload.aiWorking' : 'upload.useAi')}
+                        </button>
+                      : <a className="btn btn--ghost" href="/settings/ai">{t('upload.connectAi')}</a>}
+                    onSaved={result => {
+                      const index = files.findIndex(file => file.id === entry.id);
+                      const remaining = [...files.slice(index + 1), ...files.slice(0, index)];
+                      const next = remaining.find(file => file.status === 'layout' && !file.aiBusy);
+                      setActiveLayout(next?.id ?? null);
+                      setFiles(prev => prev.map(f => f.id === entry.id ? { ...f, ...result,
+                        status: result.already ? 'duplicate' : 'done', error: undefined } : f));
+                    }} />
+                </div>
+              )}
+
+              {entry.documentId && <a href={labDocumentHref(entry.documentId)}>{t('upload.viewDocument')}</a>}
 
               {(entry.status === 'review' || entry.status === 'error') && entry.file instanceof File && (
                 <div style={{ marginTop: 8 }}><LabSampleInvite file={entry.file} send={!!parsers?.samples?.send} /></div>

@@ -18,6 +18,8 @@ for d in gateway frontend; do
   [ -d "$ROOT/$d/node_modules" ] || { echo "Сначала выполните: cd $d && npm ci" >&2; exit 1; }
 done
 
+node "$ROOT/frontend/scripts/prepare-lab-review.mjs"
+
 pids=()
 stop() {
   for p in "${pids[@]}"; do kill -TERM "$p" 2>/dev/null || true; done

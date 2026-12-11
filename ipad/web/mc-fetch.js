@@ -133,6 +133,12 @@
       const gw = await load();
       return toResponse(await gw.anamnesisExtract(files[0]), 'POST');
     }
+    if (pathname.endsWith('/labs/recognize-page')) {
+      const [file] = await readFiles(form, 'file');
+      if (!file) return jsonResponse(400, { error: 'file_required' });
+      const gw = await load();
+      return toResponse(await gw.recognizeLayoutPage({ bytes: file.bytes }), 'POST');
+    }
     if (pathname.endsWith('/labs/sample')) {
       const files = await readFiles(form, 'file');
       if (!files[0]) return jsonResponse(400, { error: 'file_required' });
@@ -154,7 +160,7 @@
     const early = form ? gatewayUrl(rawUrl) : null;
     if (early && form) {
       // Labs upload never goes through multipart. On the device that parser accepts the request and then waits forever.
-      if (early.pathname.endsWith('/labs/commit-pdf')) {
+      if (early.pathname.endsWith('/labs/commit-pdf') || early.pathname.endsWith('/labs/commit-layout')) {
         let file = null;
         for (const [name, value] of form.entries()) {
           if (name === 'file' && value && typeof value !== 'string') file = value;
@@ -164,7 +170,10 @@
         const bytes = await bytesOf(file);
         const gw = await load();
         step('parsing');
-        const r = await gw.commitPdf({ filename: file.name || 'file.pdf', bytes });
+        const filename = file.name || 'file.pdf';
+        const r = early.pathname.endsWith('/labs/commit-layout')
+          ? await gw.commitLayout({ filename, bytes, draft: fieldText(form, 'draft') })
+          : await gw.commitPdf({ filename, bytes, layoutReview: early.searchParams.get('review') === 'layout' });
         return toResponse(r, 'POST');
       }
       // History and imaging upload a batch, or attach a file to one record. Multipart never finishes on the device.

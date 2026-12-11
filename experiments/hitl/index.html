@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>МедКонтроль · Разметка PDF</title>
+  <style>/* HITL_STYLES */</style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="mast-inner">
+      <span class="brand"><i aria-hidden="true"></i><span data-text="brand"></span></span>
+      <h1 data-text="workspaceTitle"></h1>
+      <label class="locale">
+        <span class="sr-only" data-text="language"></span>
+        <select id="language"><option value="ru">Русский</option><option value="en">English</option></select>
+      </label>
+    </div>
+  </header>
+  <main>
+    <input id="file" type="file" accept=".pdf,application/pdf" hidden>
+    <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+      <div class="dropzone" id="dropzone">
+        <span class="document-icon" aria-hidden="true"><i></i></span>
+        <h2 id="welcome-title" data-text="welcomeTitle"></h2>
+        <p data-text="welcomeHelp"></p>
+        <button id="open-file" type="button" class="primary" data-text="chooseFile"></button>
+        <span class="drop-hint" data-text="dropHint"></span>
+      </div>
+      <div class="welcome-footer"><span data-text="localProcessing"></span><button id="demo" class="text-btn" data-text="openDemo"></button></div>
+    </section>
+    <p id="notice" role="status"></p>
+    <p id="checkpoint-status" role="status"></p>
+    <div id="work" class="layout" data-pane="draft" hidden>
+      <div class="document-bar">
+        <div class="document-name"><h2 id="document-name"></h2><span id="document-pages"></span></div>
+        <button id="replace-file" data-text="changeFile"></button>
+      </div>
+      <section id="review" class="card review" aria-labelledby="review-title">
+        <span class="status-icon" aria-hidden="true"></span>
+        <div class="review-copy" aria-live="polite">
+          <p id="review-location" class="location"></p>
+          <h2 id="review-title" tabindex="-1"></h2>
+          <p id="review-help"></p>
+          <p id="review-progress"></p>
+        </div>
+        <div id="choices" class="bar" hidden></div>
+        <div id="review-actions" class="bar"></div>
+      </section>
+      <nav class="compact-nav" data-label="paneNavigation">
+        <button type="button" id="nav-draft" aria-controls="panels" aria-pressed="true" data-text="draft"></button>
+        <button type="button" id="nav-original" aria-controls="original" aria-pressed="false" data-text="original"></button>
+      </nav>
+      <section class="card original" id="original" aria-labelledby="original-title">
+        <div class="panel-heading original-heading">
+          <h2 id="original-title" data-text="original"></h2>
+          <div class="page-tools">
+            <label><span data-text="page"></span> <select id="pages"></select></label>
+            <div class="zoom" role="group" data-label="zoomPdf">
+              <button type="button" id="zoom-out" data-label="zoomOut">−</button>
+              <output id="zoom-value" aria-live="polite">100%</output>
+              <button type="button" id="zoom-in" data-label="zoomIn">+</button>
+            </div>
+          </div>
+        </div>
+        <details class="editor" id="editor">
+          <summary data-text="editMarkup"></summary>
+        <div class="bar modes">
+          <button id="area" type="button" data-text="addRegion"></button>
+          <button id="columns" type="button" data-text="columns"></button>
+          <button id="rows" type="button" data-text="rows"></button>
+          <button id="undo" type="button" data-text="undo"></button>
+        </div>
+        <p id="hint" class="hint"></p>
+          <div class="bar area-heading">
+            <h2 data-text="pageRegions"></h2>
+            <select id="regions" data-label="pageRegions"></select>
+            <button id="remove" data-text="removeRegion"></button>
+          </div>
+          <div id="mapping" class="scroll" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-text="column"></th>
+                  <th scope="col" data-text="fromPdf"></th>
+                  <th scope="col" data-text="field"></th>
+                </tr>
+              </thead>
+              <tbody id="map"></tbody>
+            </table>
+          </div>
+        </details>
+        <p id="page-status" aria-live="polite"></p>
+        <div class="sheet-scroll"><div class="sheet">
+          <canvas id="paper"></canvas>
+          <svg id="overlay" aria-labelledby="original-title"></svg>
+        </div></div>
+        <div id="source-trail" class="source-trail" hidden>
+          <span id="source-caption"></span><button type="button" id="source-back" class="text-btn"></button>
+          <form id="ocr-correction" hidden>
+            <label><span data-text="testColumn"></span><input required maxlength="500"></label>
+            <label><span data-text="valueColumn"></span><input required maxlength="500"></label>
+            <label><span data-text="unitColumn"></span><input maxlength="120"></label>
+            <label><span data-text="reference"></span><input maxlength="500"></label>
+            <button type="submit" data-text="correctScanRow"></button>
+          </form>
+        </div>
+      </section>
+      <div id="panels" class="panels">
+        <p id="awaiting-rows" class="card awaiting" data-text="awaitingRows" hidden></p>
+        <section class="card" id="draft-panel" tabindex="-1">
+          <div class="panel-heading">
+            <h2><span data-text="draft"></span> <span id="count" class="count"></span></h2>
+            <input id="filter" type="search" data-label="searchResults" data-placeholder="searchResults" autocomplete="off" hidden>
+          </div>
+          <button type="button" id="back-review" data-text="backToReview" hidden></button>
+          <p id="filter-status" role="status"></p>
+          <div id="draft-table" class="scroll" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-text="testColumn"></th>
+                  <th scope="col" data-text="valueColumn"></th>
+                  <th scope="col" data-text="unitColumn"></th>
+                  <th scope="col" data-text="reference"></th>
+                </tr>
+              </thead>
+              <tbody id="draft"></tbody>
+            </table>
+          </div>
+          <div class="export-area">
+            <form id="report-details" class="report-details" hidden>
+              <label><span data-text="reportDate"></span><input id="report-date" type="date" required></label>
+              <label><span data-text="reportLab"></span><input id="report-lab" maxlength="200" autocomplete="off"></label>
+            </form>
+            <button type="button" id="export-draft" class="primary" data-text="exportDraft" disabled></button>
+            <p id="export-status" role="status"></p></div>
+        </section>
+        <details class="card" id="templates">
+          <summary data-text="templates"></summary>
+          <p data-text="templateHelp" class="hint"></p>
+          <div class="bar">
+            <input id="name" maxlength="80" data-label="templateName" data-placeholder="templateName">
+            <button id="save" data-text="saveTemplate"></button>
+          </div>
+          <div class="bar saved" id="saved-tools">
+            <select id="saved" data-label="savedTemplates"></select>
+            <button id="apply" data-text="applyTemplate"></button>
+          </div>
+          <p id="template-status" aria-live="polite"></p>
+        </details>
+      </div>
+    </div>
+  </main>
+  <script type="application/json" id="assets">/* HITL_ASSETS */</script>
+  <script type="module">/* HITL_APP */</script>
+</body>
+</html>

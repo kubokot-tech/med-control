@@ -44,3 +44,6 @@ backups/predeploy/
 
 # Local test builds
 builds/
+
+# Generated from the shared HITL editor and the pinned PDF.js distribution
+frontend/public/lab-review/

@@ -3,6 +3,10 @@ name: Signed macOS DMG
 on:
   workflow_dispatch:
     inputs:
+      stage_release:
+        description: Upload verified 0.4.4 DMGs into its public release draft
+        type: boolean
+        default: false
       touch_preview:
         description: Sign both existing Touch ID test images
         type: boolean
@@ -13,7 +17,7 @@ permissions:
 
 jobs:
   sign:
-    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && !inputs.touch_preview
+    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && !inputs.touch_preview && !inputs.stage_release
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 90
     env:
@@ -88,7 +92,7 @@ jobs:
           retention-days: 14
 
   touch-preview:
-    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && inputs.touch_preview
+    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && inputs.touch_preview && !inputs.stage_release
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 90
     permissions:
@@ -172,3 +176,33 @@ jobs:
           path: dist/${{ env.IMAGE }}
           if-no-files-found: error
           retention-days: 14
+
+  stage-release:
+    if: github.repository == 'kubokot-tech/medcontrol' && github.ref == 'refs/heads/main' && inputs.stage_release
+    runs-on: [self-hosted, macOS, ARM64]
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47356545925
+          pattern: MedControl-TouchID-*-signed
+          merge-multiple: true
+          path: release-images
+      - name: Stage notarized DMGs with the release operator's GitHub CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=kubokot-tech/med-control
+          tag=v0.4.4
+          [[ $(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft) == true ]]
+          scripts/homebrew-cask.sh 0.4.4 release-images | diff -u Casks/medcontrol.rb -
+          for image in release-images/*.dmg; do
+            xcrun stapler validate "$image"
+            gh release upload "$tag" "$image" -R "$repo" --clobber
+          done

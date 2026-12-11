@@ -11,3 +11,12 @@ gateway/test
 
 !db
 !db/migrations
+
+!experiments/
+experiments/*
+!experiments/hitl/
+experiments/hitl/*
+!experiments/hitl/*.mjs
+!experiments/hitl/index.html
+!experiments/hitl/styles.css
+frontend/public/lab-review/

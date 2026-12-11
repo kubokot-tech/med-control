@@ -13,6 +13,7 @@ const TMP = path.join(HERE, '.build');
 const FE = path.join(TMP, 'frontend');
 const OUT = path.join(HERE, 'web/dist');
 
+await import('../frontend/scripts/prepare-lab-review.mjs');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 const skip = new Set(['node_modules', '.next', 'out', 'tsconfig.tsbuildinfo']);

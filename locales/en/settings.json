@@ -584,7 +584,7 @@
     "title": "Labs",
     "builtIn": "built-in: {n}",
     "unavailable": "parser unavailable",
-    "intro": "PDFs from these labs are read right away, without AI and without being sent anywhere. Lab reports from other labs are read by the model (an AI key is needed), and you check the lines before saving. Scans too: a service that can see images reads them itself; for the others, the text is first recognized right in MedControl.",
+    "intro": "MedControl imports reports from these labs automatically. For a new text-based PDF, it opens the original for review. If AI is configured, you can also choose AI parsing, including for scans.",
     "down": "Python PDF parsing is on (<code>PDF_ENGINE=python</code>), and the service returned an error: check <code>docker compose ps ingestion</code>."
   },
   "exportCard": {

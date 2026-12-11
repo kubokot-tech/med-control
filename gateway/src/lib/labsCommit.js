@@ -124,7 +124,7 @@ export async function dropPending(sha256) {
  * Parse with the fixed parsers; when they do not recognise the document and the model is
  * configured, parse with the model and return a draft for review instead of committing.
  */
-export async function parseAny({ userId, buf, filename }) {
+export async function parseAny({ userId, buf, filename, layoutReview = false }) {
   if (!buf || buf.subarray(0, 5).toString('latin1') !== '%PDF-') { const e = new Error('not a PDF'); e.code = 'not_pdf'; throw e; }
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   const exists = await pool.query('select id, lab_name, doc_date::text as doc_date from ingest_documents where user_id=$1 and sha256=$2', [userId, sha256]);
@@ -132,7 +132,9 @@ export async function parseAny({ userId, buf, filename }) {
   try {
     return { parsed: await parseWithIngestion(buf, filename), via: pdfEngine() === 'js' ? 'js' : 'ingestion' };
   } catch (e) {
-    if (e.code !== 'ingestion_failed' || !llmConfig().enabled) throw e;
+    if (e.code !== 'ingestion_failed') throw e;
+    if (layoutReview) return { needsReview: true, via: 'layout', sha256, aiAvailable: llmConfig().enabled };
+    if (!llmConfig().enabled) throw e;
     const draft = await parseLabsWithAi({ buf, filename, language: await userLanguage(userId) });
     if (draft.doc_date && !/^\d{4}-\d{2}-\d{2}$/.test(draft.doc_date)) draft.doc_date = null;
     if (!draft.observations.length) { const err = new Error('ai found no results'); err.code = 'ai_empty'; err.warnings = draft.warnings; throw err; }
@@ -142,8 +144,8 @@ export async function parseAny({ userId, buf, filename }) {
 }
 
 /** Fixed-parser path used by the API and the bot; falls back to an AI draft (see parseAny). */
-export async function commitLabsPdf({ userId, buf, filename }) {
-  const r = await parseAny({ userId, buf, filename });
+export async function commitLabsPdf({ userId, buf, filename, layoutReview = false }) {
+  const r = await parseAny({ userId, buf, filename, layoutReview });
   if (r.already) return { sha256: r.sha256, inserted: 0, already: true, documentId: r.documentId, labName: r.labName, docDate: r.docDate, flagged: [], alertsRaised: 0 };
   if (r.needsReview) return r;
   return commitParsed({ userId, buf, filename, parsed: r.parsed });
@@ -170,9 +172,9 @@ export async function commitParsed({ userId, buf, filename, parsed, manual = fal
   const j = { ...parsed, source: parsed.source || 'ai_pdf_v1' };
   const sha256 = j.sha256 || crypto.createHash('sha256').update(buf).digest('hex');
 
-  const exists = await pool.query('select id from ingest_documents where user_id=$1 and sha256=$2', [userId, sha256]);
+  const exists = await pool.query('select id, lab_name, doc_date::text as doc_date from ingest_documents where user_id=$1 and sha256=$2', [userId, sha256]);
   if (exists.rows.length) {
-    return { sha256, inserted: 0, already: true, documentId: exists.rows[0].id, labName: j.lab_name || null, docDate: j.doc_date || null, flagged: [], alertsRaised: 0 };
+    return { sha256, inserted: 0, already: true, documentId: exists.rows[0].id, labName: exists.rows[0].lab_name, docDate: exists.rows[0].doc_date, flagged: [], alertsRaised: 0 };
   }
 
   // Store the file outside the transaction (file writes can't be rolled back).
@@ -194,17 +196,17 @@ export async function commitParsed({ userId, buf, filename, parsed, manual = fal
     }
 
     const docIns = await client.query(
-      'insert into ingest_documents (user_id, source, sha256, filename, lab_name, doc_date, event_id) values ($1,$2,$3,$4,$5,$6,$7) returning id',
-      [userId, j.source || 'mknc_pdf_v1', sha256, filename || null, j.lab_name || null, j.doc_date || null, eventId]
+      'insert into ingest_documents (user_id, source, sha256, filename, lab_name, doc_date, event_id, review_pages) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
+      [userId, j.source || 'mknc_pdf_v1', sha256, filename || null, j.lab_name || null, j.doc_date || null, eventId, j.review_pages ? JSON.stringify(j.review_pages) : null]
     );
     const ingestDocId = docIns.rows[0].id;
 
     const obs = j.observations || [];
     if (obs.length > 0) {
-      const phObs = obs.map((_, i) => `($${i * 8 + 1},$${i * 8 + 2},$${i * 8 + 3},$${i * 8 + 4},$${i * 8 + 5},$${i * 8 + 6},$${i * 8 + 7},$${i * 8 + 8})`).join(',');
-      const valsObs = obs.flatMap((o) => [ingestDocId, o.test_name_raw, o.result_text ?? null, o.result_num ?? null, o.unit_raw ?? null, o.ref_text_raw ?? null, o.ref_low ?? null, o.ref_high ?? null]);
+      const phObs = obs.map((_, i) => `($${i * 9 + 1},$${i * 9 + 2},$${i * 9 + 3},$${i * 9 + 4},$${i * 9 + 5},$${i * 9 + 6},$${i * 9 + 7},$${i * 9 + 8},$${i * 9 + 9})`).join(',');
+      const valsObs = obs.flatMap((o) => [ingestDocId, o.test_name_raw, o.result_text ?? null, o.result_num ?? null, o.unit_raw ?? null, o.ref_text_raw ?? null, o.ref_low ?? null, o.ref_high ?? null, o.source_location ? JSON.stringify(o.source_location) : null]);
       await client.query(
-        `insert into ingest_observations_raw (document_id, test_name_raw, result_text, result_num, unit_raw, ref_text_raw, ref_low, ref_high) values ${phObs}`,
+        `insert into ingest_observations_raw (document_id, test_name_raw, result_text, result_num, unit_raw, ref_text_raw, ref_low, ref_high, source_location) values ${phObs}`,
         valsObs
       );
     }

@@ -110,5 +110,6 @@
   "too_big": "The file is too big for the model",
   "refusal": "The model refused to answer",
   "unsupported_file": "This format cannot be read yet. Use a PDF, a photo or a text file",
-  "no_text_in_file": "No text found in the file"
+  "no_text_in_file": "No text found in the file",
+  "lab_layout_file_mismatch": "This draft belongs to another PDF. Open the original report."
 }

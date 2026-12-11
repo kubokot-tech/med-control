@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { lib as pdfjsLib } from './pdfText.js';
 import { t } from './i18n.js';
+import { invalid } from './errors.js';
 
 const require = createRequire(import.meta.url);
 const LANGS = ['rus', 'eng'];
@@ -116,7 +117,7 @@ const limit = (p, ms, on, onTimeout) => {
 };
 
 /** Recognise a list of images (Buffers of PNG/JPEG/WebP/PNM; null for a page without a picture): text per image. */
-export function recognize(images) {
+export function recognize(images, { layout = false } = {}) {
   return serial(async () => {
     const { createWorker, OEM } = await import('tesseract.js');
     // The iPad build sets this: the worker and the language files are in the app, not on a CDN, and a blob
@@ -133,9 +134,13 @@ export function recognize(images) {
       // would create another one, and repeated timeouts would exhaust the WebView's memory.
       creating.then((w) => { if (creationTimedOut) w.terminate().catch(() => {}); }, () => {});
       worker = await limit(creating, 45000, local, () => { creationTimedOut = true; });
-      const texts = [];
-      for await (const img of images) texts.push(img ? (await limit(worker.recognize(img), 60000, local)).data.text.trim() : '');
-      return texts;
+      const results = [];
+      for await (const img of images) {
+        if (!img) { results.push(''); continue; }
+        const { data } = await limit(worker.recognize(img, {}, layout ? { blocks: true } : undefined), 60000, layout || local);
+        results.push(layout ? scanLines(data.blocks) : data.text.trim());
+      }
+      return results;
     } finally {
       if (worker) {
         // Node awaits terminate as before (a stray timer would hold the test process); the iPad gives it
@@ -145,6 +150,32 @@ export function recognize(images) {
       }
     }
   });
+}
+
+function scanLines(blocks) {
+  return (blocks ?? []).flatMap(block => block.paragraphs.flatMap(paragraph =>
+    paragraph.lines.map(line => ({
+      baseline: line.baseline,
+      words: line.words.filter(word => word.text.trim()).map(({ text, confidence, bbox }) => ({
+        text, confidence, box: [bbox.x0, bbox.y0, bbox.x1, bbox.y1],
+      })),
+    }))));
+}
+
+// The editor renders an individual PDF page to PNG so the coordinates match
+// its preview, including for PDFs that contain more than one image per page.
+export async function recognizeLabPage(buf) {
+  if (!buf || buf.length < 33 || buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
+      || buf.toString('ascii', 12, 16) !== 'IHDR') throw invalid('ocr_failed');
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  if (!width || !height || width * height > 12_000_000) throw invalid('ocr_failed');
+  try {
+    const [lines] = await recognize([buf], { layout: true });
+    return { lines };
+  } catch {
+    throw invalid('ocr_failed');
+  }
 }
 
 /**

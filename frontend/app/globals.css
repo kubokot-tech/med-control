@@ -946,3 +946,18 @@ a.contact-card__line { color: var(--link); }
 .protocol-option dl { margin: 0 0 0 24px; padding-bottom: 10px; }
 .protocol-option dt { font-weight: 600; }
 .protocol-option dd { margin: 2px 0 8px; }
+
+.lab-layout-options, .lab-layout-toolbar, .lab-layout-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.lab-layout-options { margin-top: .75rem; }
+.lab-layout-dialog {
+  width: min(96vw, 1500px); height: 94dvh; max-width: 100vw; max-height: 100dvh;
+  padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--fg); background: var(--surface);
+}
+.lab-layout-dialog[open] { display: flex; flex-direction: column; }
+.lab-layout-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.lab-layout-toolbar { justify-content: space-between; padding: 8px 16px; }
+.lab-layout-dialog iframe { width: 100%; flex: 1; min-height: 0; border: 0; }
+.lab-layout-dialog > p { padding: 16px; }
+@media (max-width: 650px) {
+  .lab-layout-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+}

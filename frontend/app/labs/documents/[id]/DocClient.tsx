@@ -19,6 +19,7 @@ type Document = {
   file_url: string | null;
   mime_type: string | null;
   source?: string | null;
+  review_pages?: { page: number; coverage: string }[] | null;
 };
 
 type Obs = {
@@ -29,6 +30,7 @@ type Obs = {
   ref_text_raw: string | null;
   ref_low: number | null;
   ref_high: number | null;
+  source_location?: { page: number } | null;
 };
 
 type Resp = { document: Document; observations: Obs[] };
@@ -56,6 +58,7 @@ function Inner() {
   }, [id]);
 
   const d = data?.document;
+  const excluded = d?.review_pages?.filter(p => !['rows', 'chart_only'].includes(p.coverage));
 
   async function download() {
     if (!d) return;
@@ -74,10 +77,12 @@ function Inner() {
           <div className="muted" style={{ fontSize: 'var(--text-sm)' }}>{d?.doc_date || d?.created_at ? f.date(d.doc_date || d.created_at) : ''}{d?.filename ? ` · ${d.filename}` : ''}</div>
         </div>
         {d && d.mime_type && <button className="btn btn--secondary btn--sm" style={{ marginLeft: 'auto' }} onClick={() => download()}><Icon name="download" />PDF</button>}
+        {d?.source === 'layout_pdf_v1' && <span className="pill">{t('doc.layoutSource')}</span>}
         {d && d.source === 'manual' && <span className="pill" style={{ marginLeft: 'auto' }}>{t('doc.manual')}</span>}
       </div>
       {err && <div style={{ color: 'var(--hi-fg)', background: 'var(--hi-bg)', padding: '10px 14px', borderRadius: 8, fontSize: 13, marginBottom: 14 }}>{t('doc.error', { error: err })}</div>}
 
+      {!!excluded?.length && <p className="muted">{t('doc.excluded', { pages: excluded.map(p => p.page).join(', ') })}</p>}
       {data && <AiComment subjectType="lab_document" subjectId={data.document.id} />}
 
       {data && (
@@ -96,7 +101,7 @@ function Inner() {
                 const ref = o.ref_text_raw ?? (o.ref_low != null && o.ref_high != null ? `${o.ref_low}–${o.ref_high}` : '—');
                 return (
                   <tr key={i}>
-                    <td>{o.test_name_raw}</td>
+                    <td>{o.test_name_raw}{o.source_location && <small className="muted" style={{ display: 'block' }}>{t('doc.page', { page: o.source_location.page })}</small>}</td>
                     <td><b>{val}</b></td>
                     <td className="muted" style={{ whiteSpace: 'nowrap' }}>{o.unit_raw || '—'}</td>
                     <td className="muted" style={{ whiteSpace: 'nowrap' }}>{ref}</td>

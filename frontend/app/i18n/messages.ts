@@ -9,6 +9,7 @@ import biomarkers from '../../../locales/ru/biomarkers.json';
 import consults from '../../../locales/ru/consults.json';
 import contacts from '../../../locales/ru/contacts.json';
 import feed from '../../../locales/ru/feed.json';
+import hitl from '../../../locales/ru/hitl.json';
 import history from '../../../locales/ru/history.json';
 import home from '../../../locales/ru/home.json';
 import imaging from '../../../locales/ru/imaging.json';
@@ -34,6 +35,7 @@ import enBiomarkers from '../../../locales/en/biomarkers.json';
 import enConsults from '../../../locales/en/consults.json';
 import enContacts from '../../../locales/en/contacts.json';
 import enFeed from '../../../locales/en/feed.json';
+import enHitl from '../../../locales/en/hitl.json';
 import enHistory from '../../../locales/en/history.json';
 import enHome from '../../../locales/en/home.json';
 import enImaging from '../../../locales/en/imaging.json';
@@ -50,8 +52,8 @@ import enSymptoms from '../../../locales/en/symptoms.json';
 import enUi from '../../../locales/en/ui.json';
 import enWelcome from '../../../locales/en/welcome.json';
 
-export const ru = { errors, common, ai, alerts, auth, biomarkers, consults, contacts, feed, history, home, imaging, infusions, ipad, labs, meds, notes, protocol, report, search, settings, symptoms, ui, welcome };
-export const en: typeof ru = { errors: enErrors, common: enCommon, ai: enAi, alerts: enAlerts, auth: enAuth, biomarkers: enBiomarkers, consults: enConsults, contacts: enContacts, feed: enFeed, history: enHistory, home: enHome, imaging: enImaging, infusions: enInfusions, ipad: enIpad, labs: enLabs, meds: enMeds, notes: enNotes, protocol: enProtocol, report: enReport, search: enSearch, settings: enSettings, symptoms: enSymptoms, ui: enUi, welcome: enWelcome };
+export const ru = { errors, common, ai, alerts, auth, biomarkers, consults, contacts, feed, hitl, history, home, imaging, infusions, ipad, labs, meds, notes, protocol, report, search, settings, symptoms, ui, welcome };
+export const en: typeof ru = { errors: enErrors, common: enCommon, ai: enAi, alerts: enAlerts, auth: enAuth, biomarkers: enBiomarkers, consults: enConsults, contacts: enContacts, feed: enFeed, hitl: enHitl, history: enHistory, home: enHome, imaging: enImaging, infusions: enInfusions, ipad: enIpad, labs: enLabs, meds: enMeds, notes: enNotes, protocol: enProtocol, report: enReport, search: enSearch, settings: enSettings, symptoms: enSymptoms, ui: enUi, welcome: enWelcome };
 
 export type Messages = typeof ru;
 export type Language = 'ru' | 'en';
