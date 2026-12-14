@@ -3,12 +3,16 @@ services:
   samples:
     build: .
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:3900:3900"
     environment:
       SAMPLES_TOKEN: ${SAMPLES_TOKEN:?see README.md}
       SAMPLES_RETAIN_DAYS: ${SAMPLES_RETAIN_DAYS:-180}
-      SAMPLES_TRUST_PROXY: "1"
+      SAMPLES_HOST: "0.0.0.0"
+      SAMPLES_TRUST_PROXY: ${SAMPLES_TRUST_PROXY:-0}
     volumes:
       - samples-data:/data
 volumes:

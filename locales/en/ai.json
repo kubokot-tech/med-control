@@ -10,7 +10,7 @@
     "introComment": "comments on lab results and imaging studies and writes a monthly summary;",
     "introConsult": "prepares visit questions and drafts the medical background;",
     "introChat": "answers questions in this window, seeing your data and the open page.",
-    "introKeys": "You need your own key: OpenRouter, ChatGPT, Claude, DeepSeek, YandexGPT, GigaChat, or your own model on a home server. Everything else works without AI, and this button won't appear again.",
+    "introKeys": "Connect your AI key or a local model in Settings. Everything else works without AI. This tip will not appear again.",
     "introConnect": "Connect AI",
     "introOk": "Got it",
     "fab": "Ask AI",

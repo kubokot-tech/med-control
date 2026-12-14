@@ -1,9 +1,24 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { llmConfig, llmChat, llmPing } from '../src/lib/llm.js';
+import { AI_CONSENT, consentFor, llmConfig, llmChat, llmPing } from '../src/lib/llm.js';
 import { validBaseUrl, PROVIDERS } from '../src/lib/llmProviders.js';
+
+import { setSetting } from '../src/lib/settings.js';
+
+let pool;
+before(async () => {
+  process.env.DB_DRIVER = 'pglite';
+  process.env.PGLITE_DIR = 'memory://';
+  ({ pool } = await import('../src/lib/db.js'));
+  await pool.query('create table app_settings (key text primary key, value text, updated_at timestamptz default now())');
+});
+after(async () => pool.end());
+async function allowRecipient() {
+  const { provider, customUrl } = llmConfig();
+  await setSetting(AI_CONSENT, consentFor(provider, customUrl));
+}
 
 const KEYS = ['LLM_PROVIDER', 'LLM_MODEL', 'LLM_MODEL_FAST', 'LLM_BASE_URL', 'YANDEX_FOLDER_ID', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'YANDEX_API_KEY', 'GIGACHAT_AUTH_KEY', 'LLM_CUSTOM_API_KEY', 'EGRESS_PROXY'];
 function withEnv(vars, fn) {
@@ -23,9 +38,11 @@ const OK = { json: { choices: [{ message: { content: 'готов' }, finish_reas
 const PDF = readFileSync(fileURLToPath(new URL('../../ingestion/tests/fixtures/pdf/rows.pdf', import.meta.url)));
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
-test('every service is picked by its key, with its own default models', () => withEnv({}, () => {
+test('every service is picked by its key, with its own default models', () => withEnv({}, async () => {
   assert.equal(llmConfig().provider, 'none');
   process.env.DEEPSEEK_API_KEY = 'k';
+  assert.equal(llmConfig().enabled, false);
+  await allowRecipient();
   let c = llmConfig();
   assert.deepEqual([c.provider, c.model, c.enabled, c.caps.pdf], ['deepseek', 'deepseek-chat', true, false]);
   process.env.OPENAI_API_KEY = 'k';
@@ -35,16 +52,18 @@ test('every service is picked by its key, with its own default models', () => wi
   assert.equal(llmConfig().provider, 'deepseek', 'an explicit choice wins');
 }));
 
-test('YandexGPT needs the cloud folder; it goes into the model id', () => withEnv({ LLM_PROVIDER: 'yandex', YANDEX_API_KEY: 'k' }, () => {
+test('YandexGPT needs the cloud folder; it goes into the model id', () => withEnv({ LLM_PROVIDER: 'yandex', YANDEX_API_KEY: 'k' }, async () => {
   assert.equal(llmConfig().enabled, false);
   process.env.YANDEX_FOLDER_ID = 'b1gfolder';
+  await allowRecipient();
   const c = llmConfig();
   assert.deepEqual([c.enabled, c.model, c.modelFast], [true, 'gpt://b1gfolder/yandexgpt/latest', 'gpt://b1gfolder/yandexgpt-lite/latest']);
 }));
 
-test('your own address: an http(s) URL and a model, the key is optional', () => withEnv({ LLM_PROVIDER: 'custom', LLM_BASE_URL: 'http://192.168.1.10:11434/v1/' }, () => {
+test('your own address: an http(s) URL and a model, the key is optional', () => withEnv({ LLM_PROVIDER: 'custom', LLM_BASE_URL: 'http://192.168.1.10:11434/v1/' }, async () => {
   assert.equal(llmConfig().enabled, false, 'no model yet');
   process.env.LLM_MODEL = 'qwen3:14b';
+  await allowRecipient();
   const c = llmConfig();
   assert.deepEqual([c.enabled, c.baseUrl, c.modelFast], [true, 'http://192.168.1.10:11434/v1', 'qwen3:14b']);
   assert.equal(validBaseUrl('ftp://x'), null);
@@ -53,6 +72,7 @@ test('your own address: an http(s) URL and a model, the key is optional', () => 
 }));
 
 test('an OpenAI-compatible service gets plain messages, a PDF as its text, no OpenRouter fields', () => withEnv({ LLM_PROVIDER: 'custom', LLM_BASE_URL: 'http://ollama.lan:11434/v1', LLM_MODEL: 'local' }, async () => {
+  await allowRecipient();
   const f = stubFetch(() => OK);
   try {
     const r = await llmChat({ system: 'система', user: 'вопрос', files: [{ mimeType: 'application/pdf', name: 'бланк.pdf', data: PDF }] });
@@ -63,7 +83,7 @@ test('an OpenAI-compatible service gets plain messages, a PDF as its text, no Op
     assert.equal(body.model, 'local');
     assert.equal(typeof body.messages[0].content, 'string');
     assert.equal(typeof body.messages[1].content, 'string');
-    assert.match(body.messages[1].content, /Текст документа «бланк\.pdf»/);
+    assert.match(body.messages[1].content, /Текст документа «document\.pdf»/);
     assert.match(body.messages[1].content, /вопрос$/);
     assert.ok(!('provider' in body) && !('reasoning' in body));
     assert.ok(!JSON.stringify(body).includes('cache_control'));
@@ -80,19 +100,23 @@ test('a service without vision gets scans and photos of documents as recognised 
     doc.image(SCAN, 0, 0, { width: 595 }); doc.end();
   });
   const empty = { json: { choices: [{ message: { content: '{"lab_name":null,"doc_date":null,"observations":[],"warnings":[]}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 }, model: 'm' } };
+  await allowRecipient();
   const f = stubFetch((url, init) => (String(init.body).includes('"response_format"') || String(init.body).includes('JSON') ? empty : OK));
   try {
     await llmChat({ system: 's', user: 'вопрос', files: [{ mimeType: 'application/pdf', name: 'скан.pdf', data: scanPdf }] });
-    assert.match(f.calls[0].body.messages[1].content, /Текст документа «скан\.pdf»:\n[\s\S]*Гемоглобин 132/);
-    const { parseLabsWithAi } = await import('../src/lib/labsAiParse.js');
-    await parseLabsWithAi({ buf: SCAN, filename: 'бланк.jpg', mimeType: 'image/jpeg' });
-    assert.match(JSON.stringify(f.calls[1].body.messages), /Текст, распознанный с изображения «бланк\.jpg»:[\s\S]*Гемоглобин 132/);
+    assert.match(f.calls[0].body.messages[1].content, /Текст документа «document\.pdf»:\n[\s\S]*Гемоглобин 132/);
+    const { parseLabsWithAi, labAiPreview } = await import('../src/lib/labsAiParse.js');
+    const preview = await labAiPreview({ buf: SCAN, mimeType: 'image/jpeg' });
+    await assert.rejects(parseLabsWithAi({ buf: SCAN, preview }), { code: 'ai_consent_needed' });
+    await parseLabsWithAi({ buf: SCAN, preview: { ...preview, confirmed: true } });
+    assert.match(JSON.stringify(f.calls[1].body.messages), /Гемоглобин 132/);
     await assert.rejects(llmChat({ system: 's', user: 'u', images: [{ mimeType: 'image/jpeg', data: SCAN }] }), (e) => e.code === 'model_no_files', 'a slice for the image explainer is not text');
   } finally { f.restore(); }
 }));
 
 test('ChatGPT: bearer key and max_completion_tokens', () => withEnv({ OPENAI_API_KEY: 'sk-test' }, async () => {
   // OpenAI goes through the egress helper: without EGRESS_PROXY that is the global fetch
+  await allowRecipient();
   const f = stubFetch(() => OK);
   try {
     await llmPing();
@@ -105,6 +129,7 @@ test('ChatGPT: bearer key and max_completion_tokens', () => withEnv({ OPENAI_API
 }));
 
 test('GigaChat: OAuth token first, then the chat with it; the token is reused', () => withEnv({ GIGACHAT_AUTH_KEY: 'base64key' }, async () => {
+  await allowRecipient();
   const f = stubFetch((url) => (url.includes('/oauth') ? { json: { access_token: 'tok', expires_at: Date.now() + 30 * 60_000 } } : OK));
   try {
     await llmPing(); await llmPing();

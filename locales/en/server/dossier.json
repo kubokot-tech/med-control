@@ -38,7 +38,7 @@
   "documentHead": "#### {date}, {title}: \"{file}\"",
   "fromLlm": "_Text transcribed by the model from a scan._",
   "fromOcr": "_Text recognized from a scan, letters and digits may contain errors._",
-  "course": "- Course {name}: {done}{of}{cadence}, since {date}, {status}.",
+  "course": "- Course {name} since {date}{cadence}. Sessions in period: {done}{of}. Current status: {status}.",
   "courseOf": " of {n}",
   "courseCadence": ", every {n, plural, one {# day} other {# days}}",
   "courseStatus": {

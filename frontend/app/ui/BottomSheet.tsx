@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import Icon from './icons';
 
@@ -22,6 +22,7 @@ export default function BottomSheet({
   children: React.ReactNode;
 }) {
   const t = useTranslations('ui');
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -37,12 +38,12 @@ export default function BottomSheet({
       className="sheet"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
-      aria-labelledby={title ? 'sheet-title' : undefined}
+      aria-labelledby={title ? titleId : undefined}
     >
       <div className="sheet__inner">
         <div className="sheet__grip" />
         <div className="sheet__head">
-            {title ? <div id="sheet-title" className="sheet__title">{title}</div> : <span />}
+            {title ? <div id={titleId} className="sheet__title">{title}</div> : <span />}
             <button type="button" className="sheet__close" onClick={onClose} aria-label={t('bottomSheet.close')}><Icon name="close" /></button>
         </div>
         {error && <div role="alert" className="msg msg--error">{error}</div>}

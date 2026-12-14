@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { useLocale, useTranslations } from 'use-intl';
 import { LANGUAGES, type Language } from '../i18n/messages';
 import { apiJson } from './api';
-import { readLabCheckpoint, writeLabCheckpoint } from './labReviewQueue';
+import { readLabCheckpoint, uploadPdf, writeLabCheckpoint } from './labReviewQueue';
 
 type Saved = { inserted: number; already: boolean; sha256: string; documentId: string; labName?: string; docDate?: string };
 type Host = {
@@ -70,7 +70,8 @@ export default function LabLayoutReview({ entryId, file, sha256, active, disable
       try {
         const body = new FormData();
         body.append('draft', JSON.stringify(draft));
-        body.append('file', file);
+        const pdf = await uploadPdf(file).catch(() => { throw new Error(t('readFailed')); });
+        body.append('file', pdf);
         saved.current(await apiJson<Saved>('/api/gateway/labs/commit-layout', { method: 'POST', body }));
       } finally { setSaving(false); }
     },

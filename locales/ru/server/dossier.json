@@ -38,7 +38,7 @@
   "documentHead": "#### {date}, {title}: «{file}»",
   "fromLlm": "_Текст переписан моделью со скана._",
   "fromOcr": "_Текст распознан со скана, возможны ошибки в буквах и цифрах._",
-  "course": "- Курс {name}: {done}{of}{cadence}, с {date}, {status}.",
+  "course": "- Курс {name} с {date}{cadence}. Введений за период — {done}{of}. Текущий статус — {status}.",
   "courseOf": " из {n}",
   "courseCadence": ", раз в {n} дн.",
   "courseStatus": {

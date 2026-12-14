@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canFinish, createReviewedDraft, pendingReviewPages } from './completion.mjs';
+import { canFinish, collectionDate, createReviewedDraft, pendingReviewPages } from './completion.mjs';
 
 function source() {
   return {
@@ -60,4 +60,15 @@ test('keeps scan and unreadable-page exclusions visible without blocking usable 
   assert.equal(createReviewedDraft(state, [group(1)]).pages[1].coverage, 'excluded_no_text');
   state.data.delete(2);
   assert.equal(createReviewedDraft(state, [group(1)]).pages[1].coverage, 'excluded_unreadable');
+});
+
+test('collection dates use the explicit day, including restored ISO dates', () => {
+  for (const date of ['09.12.2026', '09122026', '2026-12-09']) {
+    assert.equal(collectionDate(date), '2026-12-09');
+  }
+  assert.equal(collectionDate('20261209', 'en'), '2026-12-09');
+  assert.equal(collectionDate('29.02.2024'), '2024-02-29');
+  for (const date of ['', '09', '09.12', '31.04.2026', '2026-02-29', '00.12.2026', '01.13.2026', '12/09/2026']) {
+    assert.equal(collectionDate(date), null);
+  }
 });

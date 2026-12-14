@@ -1,12 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createSamplesService } from '../../samples/server.js';
+import { sampleEndpoint } from '../src/lib/labSamplesUrl.js';
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import { anonymizeLabText, labSampleFromPdf } from '../src/lib/labSample.js';
 import { parseLabText, byId } from '../src/lib/labParsers/index.js';
-import labSampleRoutes from '../src/routes/labSample.js';
+import labSampleRoutes, { labSamplesUrl } from '../src/routes/labSample.js';
 
 const FIXTURES = fileURLToPath(new URL('../../ingestion/tests/fixtures/', import.meta.url));
 const fixtures = readdirSync(FIXTURES).filter((f) => f.endsWith('.txt'));
@@ -127,14 +132,18 @@ test('POST /labs/sample: a PDF becomes text, a scan and a foreign file are refus
 });
 
 test('POST /labs/sample/send: nothing leaves without an address, without consent or with no text', async () => {
+  const previous = process.env.LAB_SAMPLES_URL;
   const real = globalThis.fetch;
   const calls = [];
-  globalThis.fetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response('{}', { status: 201 }); };
+  globalThis.fetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return Response.json({ ok: true }, { status: 201 }); };
   const app = await samplesApp();
   const send = (payload) => app.inject({ method: 'POST', url: '/labs/sample/send', payload });
   const good = { labName: 'Лаборатория', text: 'Гемоглобин 777 г/л', consent: true };
   try {
     delete process.env.LAB_SAMPLES_URL;
+    assert.equal((await send(good)).json().error, 'samples_off');
+    process.env.LAB_SAMPLES_URL = 'http://samples.test/api/samples';
+    assert.equal(labSamplesUrl(), '');
     assert.equal((await send(good)).json().error, 'samples_off');
     process.env.LAB_SAMPLES_URL = 'https://samples.test/api/samples';
     assert.equal((await send({ ...good, consent: false })).statusCode, 400);
@@ -143,7 +152,79 @@ test('POST /labs/sample/send: nothing leaves without an address, without consent
     assert.equal((await send(good)).statusCode, 200);
     assert.equal(calls[0].url, 'https://samples.test/api/samples');
     assert.deepEqual(Object.keys(calls[0].body).sort(), ['appVersion', 'labName', 'text']);
+    globalThis.fetch = async () => new Response('Proxy landing page');
+    assert.equal((await send(good)).json().error, 'sample_send_failed');
+    globalThis.fetch = async () => Response.json({ ok: false }, { status: 201 });
+    assert.equal((await send(good)).json().error, 'sample_send_failed');
     globalThis.fetch = async () => new Response('', { status: 500 });
     assert.equal((await send(good)).json().error, 'sample_send_failed');
-  } finally { globalThis.fetch = real; delete process.env.LAB_SAMPLES_URL; await app.close(); }
+  } finally { globalThis.fetch = real; restoreUrl(previous); await app.close(); }
+});
+
+function restoreUrl(previous) {
+  if (previous === undefined) delete process.env.LAB_SAMPLES_URL;
+  else process.env.LAB_SAMPLES_URL = previous;
+}
+
+test('samples accept HTTPS and local HTTP only, without credentials or URL parameters', () => {
+  for (const host of ['localhost', '127.0.0.1', '127.0.0.2', '[::1]']) {
+    assert.equal(sampleEndpoint(`http://${host}:3900/api/samples`).local, true);
+  }
+  assert.equal(sampleEndpoint('https://samples.test/api/samples/').url, 'https://samples.test/api/samples');
+  for (const url of ['garbage', 'ftp://localhost', 'http://localhost.test', 'http://192.168.0.1', 'http://127.0.0.1.test',
+    'http://localhost@example.org', 'https://name:pw@example.net', 'https://example.test?token=x', 'https://example.test#key']) {
+    assert.equal(sampleEndpoint(url), null, url);
+  }
+});
+
+test('PDF → local preview → explicit consent → actual sample on disk → authorized delete, no redirects', async (t) => {
+  const previous = process.env.LAB_SAMPLES_URL;
+  const dir = mkdtempSync(path.join(tmpdir(), 'samples-e2e-'));
+  const token = 'local-test-only-'.repeat(3);
+  const service = createSamplesService({ dir, token });
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls += 1;
+    if (req.url === '/redirect') {
+      res.writeHead(307, { Location: '/api/samples' });
+      return res.end();
+    }
+    return service.handler(req, res);
+  });
+  const app = await samplesApp();
+  t.after(async () => {
+    restoreUrl(previous);
+    await app.close();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const url = `${origin}/api/samples`;
+  process.env.LAB_SAMPLES_URL = url;
+  const preview = await app.inject({ method: 'POST', url: '/labs/sample', ...multipartPdf(readFileSync(`${FIXTURES}pdf/rows.pdf`)) });
+  assert.equal(preview.statusCode, 200);
+  const edited = { labName: 'Test lab', text: preview.json().text.trim() + '\nEdited' };
+  const send = (payload) => app.inject({ method: 'POST', url: '/labs/sample/send', payload });
+  for (const consent of [undefined, false, 'true', 1]) {
+    assert.equal((await send({ ...edited, consent })).statusCode, 400);
+  }
+  assert.equal((await send({ ...edited, text: 'a'.repeat(2001), consent: true })).statusCode, 400);
+  assert.equal(calls, 0);
+  process.env.LAB_SAMPLES_URL = `${origin}/redirect`;
+  assert.equal((await send({ ...edited, consent: true })).statusCode, 502);
+  assert.equal(calls, 1);
+  assert.deepEqual(readdirSync(dir), []);
+  process.env.LAB_SAMPLES_URL = url;
+  assert.equal((await send({ ...edited, consent: true, filename: 'never-forward.pdf' })).statusCode, 200);
+  assert.equal(calls, 2);
+  const [file] = readdirSync(dir);
+  const saved = JSON.parse(readFileSync(path.join(dir, file), 'utf8'));
+  assert.deepEqual(Object.keys(saved).sort(), ['appVersion', 'id', 'labName', 'receivedAt', 'text']);
+  assert.equal(saved.text, edited.text);
+  assert.equal(saved.labName, edited.labName);
+  const one = url + '/' + saved.id;
+  assert.equal((await fetch(one, { method: 'DELETE' })).status, 401);
+  assert.equal((await fetch(one, { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } })).status, 200);
+  assert.deepEqual(readdirSync(dir), []);
 });

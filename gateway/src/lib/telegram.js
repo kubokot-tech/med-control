@@ -40,9 +40,9 @@ export async function sendTelegram(text, chatId, extra = {}) {
   if (!chat) { const e = new Error('TELEGRAM_CHAT_ID is not set'); e.code = 'no_chat'; throw e; }
   return call('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
 }
-/** Inline keyboard: rows of [{ text, data }]. */
+/** Inline keyboard: rows of callback or URL buttons. */
 export function keyboard(rows) {
-  return { reply_markup: { inline_keyboard: rows.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) } };
+  return { reply_markup: { inline_keyboard: rows.map((row) => row.map((b) => b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data })) } };
 }
 export async function editTelegram(chatId, messageId, text) {
   return call('editMessageText', { chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', disable_web_page_preview: true });

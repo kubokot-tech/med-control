@@ -5,7 +5,8 @@ const differentialFields = [
 ];
 
 export function resultText(text) {
-  return text.replace(/^[↑↓▲▼]\s*(?=[<>≤≥+−-]?[\d.,])/, '').replace(/(?<=\d)\s*[↑↓▲▼]$/, '');
+  return text.replace(/^[↑↓▲▼]\s*(?=(?:[<>]=?|[≤≥])?\s*[+−-]?[\d.,])/, '')
+    .replace(/(?<=\d)\s*[↑↓▲▼*]$/, '');
 }
 
 export function unitText(text) {
@@ -40,7 +41,7 @@ export function isMeasurementLabel(text) {
 
 // A value followed by a unit inside the same PDF cell. Require an identifiable
 // unit so a date, reference interval or another numeric result cannot be split as one.
-const inlineQuantity = /^[▲▼↑↓]?\s*([<>≤≥]?\s*[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*((?:(?:[\p{L}µμ]+|[×*]?10(?:\^[-+]?\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+))\s*\/\s*[\p{L}µμ]+|[%‰]|fL|pg|пг|фл|сек|мс))\s*$/iu;
+const inlineQuantity = /^[▲▼↑↓]?\s*((?:[<>]=?|[≤≥])?\s*[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*((?:(?:[\p{L}µμ]+|[×*]?10(?:\^[-+]?\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?:\s*кл)?)\s*\/\s*[\p{L}µμ]+|[%‰]|fL|pg|пг|фл|сек|мс))\s*[▲▼↑↓*]?$/iu;
 
 export function splitMeasuredValue(text) {
   const match = inlineQuantity.exec(text.trim());
@@ -125,7 +126,7 @@ export function extractRegion(region, items, scan) {
         const reference = row[column(field.reference)] ?? '';
         const scanGap = scan && !paired && (name || value) && (!name || !value)
           && row.filter(Boolean).length >= 2;
-        if ((!name || !value || (paired && (!reference || !/^[<>≤≥]?\s*[+−-]?\d+(?:[.,]\d+)?$/.test(value)))) && !scanGap) {
+        if ((!name || !value || (paired && (!reference || !/^(?:[<>]=?|[≤≥])?\s*[+−-]?\d+(?:[.,]\d+)?$/.test(value)))) && !scanGap) {
           incompleteRow ??= nonempty[i];
           missing++;
           continue;

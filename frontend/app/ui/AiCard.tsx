@@ -4,13 +4,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { apiFetch } from './labUtils';
 import { errorRu } from './api';
+import AiConsent from './AiConsent';
 import { useEdition } from './edition';
 
 type Caps = { pdf: boolean; images: boolean; schema: boolean };
 type ProviderInfo = { id: string; label: string; keySet: boolean; caps: Caps; needsFolder: boolean; keyOptional: boolean; keyUrl: string | null; note: string | null; models: { main: string; fast: string } };
 type Status = {
   provider: string; label: string; caps: Caps; model: string; modelSource: 'settings' | 'env' | 'default'; modelFast: string; modelFastSource: 'settings' | 'env' | 'default';
-  enabled: boolean; proxy: string; customUrl: string | null; folder: string; keySource: Record<string, '' | 'env' | 'settings'>; providers: ProviderInfo[];
+  enabled: boolean; configured: boolean; proxy: string; customUrl: string | null; folder: string; keySource: Record<string, '' | 'env' | 'settings'>; providers: ProviderInfo[];
 };
 /** Field of PUT /ai/settings with the key of each service (gateway/src/lib/llmProviders.js). */
 const KEY_FIELD: Record<string, string> = { openrouter: 'openrouterApiKey', anthropic: 'anthropicApiKey', openai: 'openaiApiKey', deepseek: 'deepseekApiKey', yandex: 'yandexApiKey', gigachat: 'gigachatAuthKey', custom: 'customApiKey' };
@@ -38,6 +39,7 @@ export default function AiCard() {
   const [egress, setEgress] = useState<string | null>(null);
   // where the last answer is shown: next to the main check button or inside the details block, close to the button pressed
   const [inMore, setInMore] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [keyProvider, setKeyProvider] = useState('openrouter');
   const [keyValue, setKeyValue] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -55,7 +57,7 @@ export default function AiCard() {
     const [r, u] = await Promise.all([apiFetch('/api/gateway/ai/status'), apiFetch('/api/gateway/ai/usage')]);
     if (r.ok) {
       const s = (await r.json()) as Status;
-      setSt(s);
+      setSt(s); setConsent(false);
       if (s.provider !== 'none') setKeyProvider(s.provider);
       setBaseUrl(s.customUrl || ''); setFolder(s.folder || '');
       if (s.provider === 'custom') setCustomModel(s.model || '');
@@ -95,15 +97,17 @@ export default function AiCard() {
   }
   /** Save the service's key and fields and make it the one in use (the connect button), or remove the saved key. */
   async function saveKey(clear = false) {
+    if (!clear && !consent) return;
     setInMore(false); setBusy(true); setErr(null); setMsg(null);
     try {
-      const body: Record<string, string> = {};
+      const body: Record<string, string | boolean> = {};
       const field = KEY_FIELD[keyProvider];
       if (clear) body[field] = '';
       else {
         body.provider = keyProvider;
+        body.aiConsent = consent;
         if (keyValue.trim()) body[field] = keyValue.trim();
-        if (keyProvider === 'custom') { body.baseUrl = baseUrl.trim(); body.model = customModel.trim(); body.modelFast = customModel.trim(); }
+        if (keyProvider === 'custom') { body.baseUrl = baseUrl.trim(); body.model = customModel.trim(); if (st?.provider !== 'custom' || st.model !== customModel.trim()) body.modelFast = customModel.trim(); }
         if (keyProvider === 'yandex') body.yandexFolder = folder.trim();
       }
       if (password) body.password = password;
@@ -120,6 +124,15 @@ export default function AiCard() {
       await load();
     } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
   }
+  async function revoke() {
+    setBusy(true); setInMore(false); setErr(null); setMsg(null);
+    try {
+      const r = await apiFetch('/api/gateway/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ aiConsent: false }) });
+      if (!r.ok) throw new Error(errorRu(await r.json()));
+      await load();
+      setMsg(t('aiCard.revoked'));
+    } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
+  }
   async function search(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setErr(null);
@@ -133,20 +146,21 @@ export default function AiCard() {
 
   const keyBlock = st && (() => {
     const info = st.providers.find((x) => x.id === keyProvider) || st.providers[0];
-    const src = st.keySource?.[keyProvider] || '';
+    const newAddress = keyProvider === 'custom' && baseUrl.trim().replace(/\/$/, '') !== st.customUrl;
+    const src = newAddress ? '' : st.keySource?.[keyProvider] || '';
     const ready = Boolean(keyValue.trim() || info.keySet || info.keyOptional)
       && (!info.needsFolder || folder.trim()) && (keyProvider !== 'custom' || (baseUrl.trim() && customModel.trim()));
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <label className="field"><span>{t('aiCard.service')}</span>
-          <select value={keyProvider} onChange={(e) => { setKeyProvider(e.target.value); setKeyValue(''); setAskPassword(null); setPassword(''); }} style={{ height: 36 }}>
+          <select value={keyProvider} onChange={(e) => { setConsent(false); setKeyProvider(e.target.value); setKeyValue(''); setAskPassword(null); setPassword(''); }} style={{ height: 36 }}>
             {st.providers.map((x) => <option key={x.id} value={x.id}>{x.keySet ? t('aiCard.providerKeySaved', { label: providerLabel(x.id, x.label) }) : providerLabel(x.id, x.label)}</option>)}
           </select>
         </label>
         {keyProvider === 'custom' && (
           <>
             <label className="field"><span>{t('aiCard.apiUrl')}</span>
-              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://192.168.1.10:11434/v1" autoComplete="off" inputMode="url" />
+              <input value={baseUrl} onChange={(e) => { setConsent(false); setKeyValue(''); setBaseUrl(e.target.value); }} placeholder="http://192.168.1.10:11434/v1" autoComplete="off" inputMode="url" />
               <span className="muted" style={{ fontSize: 12 }}>{t('aiCard.apiUrlHint')}</span>
             </label>
             <label className="field"><span>{t('aiCard.model')}</span>
@@ -172,8 +186,10 @@ export default function AiCard() {
           {!info.caps.pdf && <>{' '}{t('aiCard.pdfAsText')}</>}
           {info.note && NOTE_RU[info.note] ? <><br />{NOTE_RU[info.note]}</> : null}
         </div>
+        <AiConsent recipient={keyProvider === 'custom' ? baseUrl.trim() : providerLabel(info.id, info.label)}
+          router={keyProvider === 'openrouter'} checked={consent} onChange={setConsent} disabled={busy} />
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn--primary btn--sm" onClick={() => saveKey(false)} disabled={busy || !ready}>{st.provider === keyProvider && st.enabled ? t('aiCard.save') : t('aiCard.connect')}</button>
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => saveKey(false)} disabled={busy || !ready || !consent}>{st.provider === keyProvider && st.enabled ? t('aiCard.save') : t('aiCard.connect')}</button>
           {src === 'settings' && <button type="button" className="btn btn--ghost btn--sm" onClick={() => saveKey(true)} disabled={busy}>{t('aiCard.removeKey')}</button>}
         </div>
         {askPassword && (
@@ -196,10 +212,15 @@ export default function AiCard() {
         <div className="card__title">{t('aiCard.title')}</div>
         <span className={`pill ${st?.enabled ? 'ok' : ''}`}>{!st ? '…' : st.enabled ? t('aiCard.working', { label: providerLabel(st.provider, st.label) }) : t('aiCard.off')}</span>
       </div>
+      {st?.configured && !st.enabled && <div className="muted">{t('aiCard.paused')}</div>}
       {st && !st.enabled && keyBlock}
       {st?.enabled && (
         <>
-          <div><button type="button" className="btn btn--primary btn--sm" onClick={() => ping('main')} disabled={busy}>{t('aiCard.check')}</button></div>
+          <div style={{ overflowWrap: 'anywhere' }}>{t('aiCard.permitted', { recipient: st.provider === 'custom' ? st.customUrl || '' : providerLabel(st.provider, st.label) })}</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => ping('main')} disabled={busy}>{t('aiCard.check')}</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={revoke} disabled={busy}>{t('aiCard.revoke')}</button>
+          </div>
           {!inMore && err && <div className="msg msg--error">{err}</div>}
           {!inMore && msg && <div className="msg msg--ok">{msg}</div>}
           <details className="settings-more">

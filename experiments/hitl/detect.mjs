@@ -9,7 +9,7 @@ const headerPatterns = {
   reference: /^(?:ref|reference(?: (?:values?|range|interval))?|normal range|референ[ст]\p{L}*(?: (?:значени[ея]|интервалы?|диапазоны?|пределы))?|норма|referenzbereich)$/u,
   flag: /^(?:flag|flags|флаг|отклонение|метка)$/,
 };
-const resultValue = /^(?:[<>≤≥~≈]?[\s]*[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*[%*↑↓])?|полож\p{L}*|отриц\p{L}*|не\s+(?:обнар|выяв)\p{L}*|обнаруж\p{L}*|следы|positive|negative|not detected)$/iu;
+const resultValue = /^(?:(?:[<>]=?|[≤≥~≈])?\s*[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*[%*↑↓])?|полож\p{L}*|отриц\p{L}*|не\s+(?:обнар|выяв)\p{L}*|обнаруж\p{L}*|следы|positive|negative|not detected)$/iu;
 
 function normalized(label) {
   return label.toLowerCase().replaceAll('ё', 'е').replace(/[.:]/g, '').replace(/\s*[*†‡]+\s*$/u, '').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
@@ -207,6 +207,17 @@ function dataRow(line, header, continued) {
   return header.fields.some((field, i) => ['unit', 'reference', 'previous'].includes(field) && cells[i] !== '');
 }
 
+// Unknown values (including dates or ranges) must not quietly disappear
+// from a partially recognised page. A two-column report has no unit or
+// reference cell that could otherwise identify it as a table.
+function unparsedRow(line, header, betweenRows) {
+  const cells = cellsOf(line, header);
+  const name = header.fields.indexOf('name');
+  if (!/\p{L}/u.test(cells[name])) return false;
+  return betweenRows || header.possible.some(i => cells[i]) ||
+    header.fields.some((field, i) => ['unit', 'reference', 'previous'].includes(field) && cells[i]);
+}
+
 function scanRowWithGap(line, header) {
   if (!line.items[0]?.sourceBox || !header.roles.includes(role.result)) return false;
   const cells = cellsOf(line, header);
@@ -355,10 +366,17 @@ export function detectTables(pages) {
         if (last && line.y - last.y > Math.max(48, last.items[0].h * 5)) finish();
         block.push(line);
       } else {
+        const next = lines[lineIndex + 1];
+        const betweenRows = block.length > 0 && !continued && next && dataRow(next, header, false);
+        if (header && !continued && unparsedRow(line, header, betweenRows)) uncertain = true;
         if (block.length) {
           finish();
-          header = continuationOf(header);
-          continued = true;
+          // Keep the surrounding rows in a two-column table with a gap.
+          // With several result candidates a continuation still needs confirmation.
+          if (!betweenRows || header.fields.length !== 2) {
+            header = continuationOf(header);
+            continued = true;
+          }
         }
         if (looksTabular(line)) uncertain = true;
         // An unfamiliar column header must not inherit the previous table's assignments.

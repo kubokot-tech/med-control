@@ -160,7 +160,8 @@
     const early = form ? gatewayUrl(rawUrl) : null;
     if (early && form) {
       // Labs upload never goes through multipart. On the device that parser accepts the request and then waits forever.
-      if (early.pathname.endsWith('/labs/commit-pdf') || early.pathname.endsWith('/labs/commit-layout')) {
+      const restoreReview = early.pathname.endsWith('/labs/commit-review-pdf');
+      if (restoreReview || early.pathname.endsWith('/labs/commit-pdf') || early.pathname.endsWith('/labs/commit-layout')) {
         let file = null;
         for (const [name, value] of form.entries()) {
           if (name === 'file' && value && typeof value !== 'string') file = value;
@@ -171,9 +172,12 @@
         const gw = await load();
         step('parsing');
         const filename = file.name || 'file.pdf';
+        if (restoreReview) {
+          return toResponse(await gw.commitAiReviewPdf({ filename, bytes, draft: fieldText(form, 'draft') }), 'POST');
+        }
         const r = early.pathname.endsWith('/labs/commit-layout')
           ? await gw.commitLayout({ filename, bytes, draft: fieldText(form, 'draft') })
-          : await gw.commitPdf({ filename, bytes, layoutReview: early.searchParams.get('review') === 'layout' });
+          : await gw.commitPdf({ filename, bytes, review: early.searchParams.get('review'), approval: fieldText(form, 'approval') });
         return toResponse(r, 'POST');
       }
       // History and imaging upload a batch, or attach a file to one record. Multipart never finishes on the device.

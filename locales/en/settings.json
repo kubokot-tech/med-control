@@ -61,8 +61,9 @@
     }
   },
   "pages": {
-    "aiIntro": "AI reads PDFs from unfamiliar labs and medical reports, writes comments on lab results, the monthly summary and visit questions. This needs a key from one of these services (OpenRouter, ChatGPT, Claude, DeepSeek, YandexGPT, GigaChat) or your own model on a home server.",
+    "aiIntro": "AI can read documents, comment on lab results and prepare questions for your visit. Connect a service with your own key or enter a local model address.",
     "anamnesisIntro": "Who the patient is, for the doctor report header. The medical background is a short account of the illness and treatment in your own words: the AI receives it with every question, so the more accurate it is, the more useful the answers.",
+    "mcpUnavailable": "The iPad app does not run an HTTP server for MCP clients.",
     "mcpIntro": "Model Context Protocol lets external AI agents (Claude, ChatGPT, Cursor and others) read MedControl data and, if you allow it, add notes and diary entries. Off by default.",
     "protocolIntro": "The protocol determines lab alerts, diary scales, marker notes and what the AI knows about the treatment.",
     "protocolAlerts": "Alert thresholds",
@@ -127,7 +128,7 @@
     },
     "ai": {
       "title": "Connect the AI assistant",
-      "why": "needed to read PDFs from unfamiliar labs and write comments"
+      "why": "optional help with comments and reading lab reports"
     },
     "telegram": {
       "title": "Connect Telegram",
@@ -147,15 +148,23 @@
     }
   },
   "aiCard": {
+    "paused": "Connection saved. Allow data sharing with the selected service to use AI.",
+    "sharedData": "When you use AI, the service may receive your questions, chat history, diagnosis, medical history, medications, lab results and documents. Text, PDFs and images may include names and dates of birth. In lab uploads you review the text before sending. In Telegram, the bot asks for permission separately for each file. You can withdraw permission in AI assistant settings.",
+    "routing": "OpenRouter forwards requests to providers of the selected models.",
+    "allowTransfer": "I allow MedControl to share this data with {recipient} to process AI requests.",
+    "enterRecipient": "Enter the server address to confirm data sharing.",
+    "permitted": "Data sharing is enabled for {recipient}.",
+    "revoke": "Withdraw permission",
+    "revoked": "AI is off. Your connection settings are saved.",
     "provider": {"openrouter": "OpenRouter", "anthropic": "Anthropic (Claude)", "openai": "ChatGPT (OpenAI)", "deepseek": "DeepSeek", "yandex": "Alice AI (YandexGPT)", "gigachat": "GigaChat (Sber)", "custom": "Custom address (OpenAI-compatible)"},
     "privacy": {
-      "openrouter": "Requests go only to models whose providers do not store data or train on it.",
+      "openrouter": "MedControl asks OpenRouter to use providers that do not collect request data.",
       "anthropic": "Data goes to Anthropic (USA).",
       "openai": "Data goes to OpenAI (USA); check in your OpenAI account that data retention is off.",
       "deepseek": "DeepSeek's servers are in China: patient data will go there.",
       "yandex": "Data goes to Yandex Cloud (Russia).",
       "gigachat": "Data goes to Sber (Russia).",
-      "custom": "If the model server is yours, data does not leave your network."
+      "custom": "Data goes to the server at the address you enter. Check the address and make sure you trust the server."
     },
     "free": "free",
     "pingOk": "Model {model} replied in {sec} s: \"{reply}\"",

@@ -6,8 +6,10 @@ import {
 } from '../lib/labsQuery.js';
 import { monthPickOrder } from '../lib/labsQuery.js';
 import { classify, entry as catalogEntry, catalog, keyKeys, markerName, markerShort } from '../lib/canonical.js';
-import { commitLabsPdf, commitParsed, commitManual, loadPending, dropPending, commitPdfFailure } from '../lib/labsCommit.js';
+import { reviewLabUpload, commitManual, loadPending, dropPending, commitPdfFailure } from '../lib/labsCommit.js';
 import { recognizeLabPage } from '../lib/ocr.js';
+import { telegramInbox, withTelegramPdf, originalPdf, dropTelegramPdf, clearConfirmation } from '../lib/telegramLabs.js';
+import { commitAiReview } from '../lib/labAiReview.js';
 import { commitLayoutReview } from '../lib/labLayoutReview.js';
 import { firstFilePart } from '../lib/multipart.js';
 import { z } from 'zod';
@@ -23,11 +25,13 @@ export default async function labsRoutes(app) {
   app.post('/labs/commit-pdf', { preHandler: app.authenticate }, async (req, reply) => {
     const userId = req.user.sub;
     traceStep('multipart');
-    const { buf, filename } = await firstFilePart(req);
+    const { buf, filename, fields } = await firstFilePart(req, ['approval'], { fieldSize: 1024 * 1024 });
     if (!buf?.length) return reply.code(400).send({ error: buf ? 'empty_file' : 'file_required' });
 
     try {
-      const r = await commitLabsPdf({ userId, buf, filename, layoutReview: req.query?.review === 'layout' });
+      const review = req.query?.review;
+      const r = await reviewLabUpload({ userId, buf, filename, review, approval: fields.approval });
+      if (review === 'ai-preview') return r;
       if (r.via === 'layout') return r;
       if (r.needsReview) return { ok: false, needsReview: true, sha256: r.sha256, draft: r.draft };
       return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, documentId: r.documentId, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
@@ -48,32 +52,37 @@ export default async function labsRoutes(app) {
     return commitLayoutReview({ userId: req.user.sub, buf, filename, draft: fields.draft });
   });
 
-  // AI draft after the user's review: edited rows are committed, the pending files removed.
-  const ReviewBody = z.object({
-    sha256: z.string().regex(/^[a-f0-9]{64}$/i),
-    lab_name: z.string().max(200).nullable().optional(),
-    doc_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-    observations: z.array(z.object({
-      test_name_raw: z.string().min(1).max(200),
-      result_text: z.string().max(100).nullable().optional(),
-      result_num: z.number().nullable().optional(),
-      unit_raw: z.string().max(40).nullable().optional(),
-      ref_text_raw: z.string().max(60).nullable().optional(),
-      ref_low: z.number().nullable().optional(),
-      ref_high: z.number().nullable().optional(),
-    })).min(1).max(300),
+  app.post('/labs/commit-review', { preHandler: app.authenticate }, async req =>
+    commitAiReview({ userId: req.user.sub, draft: req.body }));
+
+  app.post('/labs/commit-review-pdf', { preHandler: app.authenticate }, async req => {
+    const { buf, filename, fields } = await firstFilePart(req, ['draft'], { fieldSize: 4 * 1024 * 1024 });
+    return commitAiReview({ userId: req.user.sub, draft: fields.draft, upload: { buf, filename } });
   });
-  app.post('/labs/commit-review', { preHandler: app.authenticate }, async (req, reply) => {
-    const parsed = ReviewBody.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_body', details: parsed.error.issues });
-    const userId = req.user.sub;
-    const b = parsed.data;
-    const pending = await loadPending(b.sha256);
-    if (!pending) return reply.code(404).send({ error: 'pending_not_found', message: 'Черновик не найден, загрузите файл ещё раз' });
-    const r = await commitParsed({ userId, buf: pending.buf, filename: pending.draft.filename, parsed: { sha256: b.sha256, source: 'ai_pdf_v1', lab_name: b.lab_name ?? pending.draft.lab_name, doc_date: b.doc_date ?? pending.draft.doc_date, observations: b.observations.map((o) => ({ ...o, result_text: o.result_text ?? (o.result_num != null ? String(o.result_num) : null) })) } });
-    await dropPending(b.sha256);
-    return { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, documentId: r.documentId, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate };
+
+  // The ticket in a chat link is not a credential. Only the authenticated app can
+  // move an original into its review queue, and only then acknowledge the transfer.
+  app.get('/labs/telegram', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { files: await telegramInbox(req.user.sub) };
   });
+  app.post('/labs/telegram/:id/review', { preHandler: app.authenticate }, async (req, reply) => {
+    const buf = await withTelegramPdf(req.user.sub, req.params.id, async entry => {
+      clearConfirmation(entry);
+      return originalPdf(req.user.sub, entry);
+    });
+    if (!buf) return reply.code(404).send({ error: 'pending_not_found' });
+    return reply.header('Cache-Control', 'no-store').type('application/pdf').send(buf);
+  });
+  app.delete('/labs/telegram/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    const removed = await withTelegramPdf(req.user.sub, req.params.id, async entry => {
+      await dropTelegramPdf(entry.id);
+      return true;
+    });
+    if (!removed) return reply.code(404).send({ error: 'pending_not_found' });
+    return { ok: true };
+  });
+
   app.get('/labs/pending/:sha', { preHandler: app.authenticate }, async (req, reply) => {
     const p = await loadPending(String(req.params?.sha || ''));
     if (!p) return reply.code(404).send({ error: 'pending_not_found' });

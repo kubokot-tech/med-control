@@ -11,6 +11,7 @@
  * It is printed with control and invisible characters shown as \u{…} (a terminal would obey escape sequences, a reader
  * would not see direction marks) and with overlong lines cut.
  */
+import { sampleEndpoint } from '../gateway/src/lib/labSamplesUrl.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -44,15 +45,15 @@ function printable(value, { multiline = false } = {}) {
     .join('\n');
 }
 
-const url = (process.env.LAB_SAMPLES_URL || fromDotEnv('LAB_SAMPLES_URL')).replace(/\/$/, '');
+const url = sampleEndpoint(process.env.LAB_SAMPLES_URL || fromDotEnv('LAB_SAMPLES_URL'))?.url;
 const token = process.env.LAB_SAMPLES_TOKEN || fromDotEnv('LAB_SAMPLES_TOKEN');
 if (!url || !token) {
-  console.log('Сервис образцов не подключён: нужны LAB_SAMPLES_URL и LAB_SAMPLES_TOKEN в окружении или в .env. Проверять нечего.');
+  console.log('Проверьте LAB_SAMPLES_URL и LAB_SAMPLES_TOKEN в окружении или в .env. Нужен адрес HTTPS без логина, пароля и параметров. HTTP допустим только локально.');
   process.exit(3);
 }
 
 async function api(suffix = '', method = 'GET') {
-  const r = await fetch(url + suffix, { method, headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+  const r = await fetch(url + suffix, { method, redirect: 'error', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) { console.error(`Сервис ответил ${r.status}`); process.exit(1); }
   return r.json();
 }

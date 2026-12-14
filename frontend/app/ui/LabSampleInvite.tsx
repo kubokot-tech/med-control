@@ -25,14 +25,15 @@ export default function LabSampleInvite({ send, file }: { send: boolean; file?: 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [text, setText] = useState('');
+  const [text, setText] = useState<string | null>(null);
   const [labName, setLabName] = useState('');
   const [checked, setChecked] = useState(false);
   const [copied, setCopied] = useState(false);
   const [sent, setSent] = useState(false);
 
   async function prepare(f: File) {
-    setOpen(true); setBusy(true); setErr(null); setText(''); setChecked(false); setCopied(false); setSent(false);
+    if (busy) return;
+    setOpen(true); setBusy(true); setErr(null); setLabName(''); setText(null); setChecked(false); setCopied(false); setSent(false);
     try {
       const fd = new FormData();
       fd.append('file', f);
@@ -43,18 +44,19 @@ export default function LabSampleInvite({ send, file }: { send: boolean; file?: 
     } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
   }
 
+  const ready = send && checked && labName.trim() && text?.trim() && !busy;
+
   async function submit() {
+    if (!ready) return;
     setBusy(true); setErr(null);
     try {
       const r = await apiFetch('/api/gateway/labs/sample/send', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labName, text, consent: true }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labName, text, consent: checked }),
       });
       if (!r.ok) throw new Error(errorRu(await r.json().catch(() => ({}))));
       setSent(true);
     } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
   }
-
-  const ready = checked && labName.trim() && text.trim() && !busy;
 
   return (
     <>
@@ -68,28 +70,28 @@ export default function LabSampleInvite({ send, file }: { send: boolean; file?: 
       )}
 
       <BottomSheet open={open} onClose={() => setOpen(false)} title={t('sample.title')}>
-        {busy && !text && <div className="muted">{t('sample.preparing')}</div>}
+        {busy && text === null && <div className="muted">{t('sample.preparing')}</div>}
         {err && <div className="msg msg--error">{err}</div>}
         {sent && <div className="msg msg--ok">{t('sample.thanks')}</div>}
         {/* A bare label would click the input programmatically, which the iPad web view ignores: use the same control. */}
         {sent && !file && <FileButton className="btn btn--ghost" accept="application/pdf" onFiles={(files) => { const f = files[0]; if (f) prepare(f); }}>{t('sample.another')}</FileButton>}
-        {text && !sent && (
+        {text !== null && !sent && (
           <div className="lab-sample">
             <div className="muted">{t('sample.intro')}</div>
             <div className="msg msg--warn">{t('sample.check')}</div>
             <label className="field">
               <span>{t('sample.textLabel')}</span>
-              <textarea ref={area} className="lab-sample__text" rows={14} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+              <textarea ref={area} className="lab-sample__text" rows={14} spellCheck={false} value={text} disabled={busy} onChange={(e) => { setText(e.target.value); setChecked(false); setCopied(false); }} />
             </label>
             <div className="muted">{t('sample.restore')}</div>
             {send ? (
               <>
                 <label className="field">
                   <span>{t('sample.labName')}</span>
-                  <input value={labName} maxLength={200} onChange={(e) => setLabName(e.target.value)} />
+                  <input value={labName} maxLength={200} disabled={busy} onChange={(e) => { setLabName(e.target.value); setChecked(false); }} />
                 </label>
                 <label className="choice-row">
-                  <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+                  <input type="checkbox" disabled={busy} checked={checked} onChange={(e) => setChecked(e.target.checked)} />
                   <span>{t('sample.consent')}</span>
                 </label>
                 <div className="muted">{t('sample.whereTo')}</div>

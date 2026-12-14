@@ -14,7 +14,7 @@ import { useEdition } from '../ui/edition';
 export default function SettingsPage() {
   const t = useTranslations('settings');
   const f = useFormat();
-  const { desktop } = useEdition();
+  const { desktop, available } = useEdition();
   const [summary, setSummary] = useState<SettingsSummary | null>(null);
   useEffect(() => { apiJson<SettingsSummary>('/api/gateway/settings/summary').then(setSummary).catch(() => { /* rows keep their hints */ }); }, []);
   const problems = summary ? attention(summary, t) : [];
@@ -41,6 +41,7 @@ export default function SettingsPage() {
           <div className="section-label">{t(`groups.${desktop && g.desktopTitle ? g.desktopTitle : g.title}`)}</div>
           <div className="sheet__list">
             {g.rows.map((r) => {
+              if (r.id === 'mcp' && !available('mcp')) return null;
               const st = summary ? rowStatus(r.id, summary, f, t) : null;
               const words = desktop && r.desktop ? r.desktop : r.text;
               return (

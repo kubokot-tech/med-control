@@ -8,15 +8,17 @@ import { markerName } from './canonical.js';
 import { llmChat } from './llm.js';
 import { patientPrompt } from './aiPrompts.js';
 import { buildPatientProfile, aiDay } from './patientProfile.js';
-import { aiNumber } from './aiFormat.js';
+import { aiNumber, aiLabNumber, aiLabValue } from './aiFormat.js';
 import { doseNote, doseUnit } from './eventText.js';
 import { userLanguage } from './userLocale.js';
 import { t } from './i18n.js';
+import { rangeFlag } from '../../../shared/labBounds.js';
 import { displayUnit } from '../../../shared/units.js';
 
 export async function buildLabDocumentContext(userId, documentId, language) {
   const say = (key, args) => t(language, `aiContext.labs.${key}`, args);
   const fmt = (n) => aiNumber(n, 3, language);
+  const fmtLab = (n) => aiLabNumber(n, language);
   const dateRu = (d) => aiDay(d, language);
   const unitRu = (u) => doseUnit(u, language);
   const d = await pool.query(
@@ -41,7 +43,7 @@ export async function buildLabDocumentContext(userId, documentId, language) {
   const keys = [...new Set(results.map((r) => r.key).filter(Boolean))];
   const prev = keys.length ? (await pool.query(
     `select * from (
-       select t.canonical_key as key, r.collected_at, r.value_numeric, r.unit_canonical as unit, r.lab_name,
+       select t.canonical_key as key, r.collected_at, r.value_numeric, r.value_text, r.unit_canonical as unit, r.lab_name,
               row_number() over (partition by t.canonical_key order by r.collected_at desc) as rn
          from lab_results_eff r join lab_tests t on t.id = r.test_id
         where r.user_id = $1 and t.canonical_key = any($2) and r.value_numeric is not null and r.collected_at < $3::date
@@ -68,14 +70,11 @@ export async function buildLabDocumentContext(userId, documentId, language) {
   let flagged = 0;
   for (const r of results) {
     const name = r.key ? markerName(r.key, language) : r.code;
-    const v = r.value_numeric != null ? fmt(r.value_numeric) : (r.value_text || '');
-    const ref = r.ref_low != null && r.ref_high != null ? `${fmt(r.ref_low)}–${fmt(r.ref_high)}` : r.ref_low != null ? `≥${fmt(r.ref_low)}` : r.ref_high != null ? `≤${fmt(r.ref_high)}` : '';
-    let flag = '';
-    if (r.value_numeric != null) {
-      if (r.ref_high != null && Number(r.value_numeric) > Number(r.ref_high)) { flag = say('high'); flagged++; }
-      else if (r.ref_low != null && Number(r.value_numeric) < Number(r.ref_low)) { flag = say('low'); flagged++; }
-      else if (ref) flag = say('normal');
-    }
+    const v = aiLabValue(r, language);
+    const ref = r.ref_low != null && r.ref_high != null ? `${fmtLab(r.ref_low)}–${fmtLab(r.ref_high)}` : r.ref_low != null ? `≥${fmtLab(r.ref_low)}` : r.ref_high != null ? `≤${fmtLab(r.ref_high)}` : '';
+    const status = rangeFlag(r.value_numeric, r.ref_low, r.ref_high, r.value_text);
+    const flag = status === 'ok' ? t(language, 'aiContext.labs.normal') : status ? say(status) : '';
+    if (status === 'low' || status === 'high') flagged++;
     const cat = r.category === 'urine' ? t(language, 'aiContext.urine') : '';
     lines.push(`${name}${cat} | ${v} | ${displayUnit(r.unit, language) || ''} | ${ref} | ${flag}`);
   }
@@ -86,7 +85,7 @@ export async function buildLabDocumentContext(userId, documentId, language) {
     lines.push('');
     lines.push(say('previousHead'));
     for (const k of withHistory) {
-      lines.push(`${markerName(k, language)}: ` + prevByKey.get(k).map((p) => `${dateRu(p.collected_at)} ${fmt(p.value_numeric)} ${displayUnit(p.unit, language) || ''}`.trim()).join('; '));
+      lines.push(`${markerName(k, language)}: ` + prevByKey.get(k).map((p) => `${dateRu(p.collected_at)} ${aiLabValue(p, language)} ${displayUnit(p.unit, language) || ''}`.trim()).join('; '));
     }
   }
   return { doc, docDate, text: lines.join('\n'), resultCount: results.length, flagged };

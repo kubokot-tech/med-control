@@ -4,8 +4,10 @@ import { useState, useRef, useCallback, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'use-intl';
 import LabsReviewPanel, { type Draft } from '../../ui/LabsReviewPanel';
+import TelegramLabInbox from '../../ui/TelegramLabInbox';
+import LabAiPreview from '../../ui/LabAiPreview';
 import LabLayoutReview from '../../ui/LabLayoutReview';
-import { readLabQueue, writeLabQueue, type QueuedPdf } from '../../ui/labReviewQueue';
+import { readLabQueue, uploadPdf, writeLabQueue, type QueuedPdf } from '../../ui/labReviewQueue';
 import { labDocumentHref } from '../../ui/recordLink';
 import ManualLabEntry from '../../ui/ManualLabEntry';
 import { apiFetch } from '../../ui/labUtils';
@@ -32,7 +34,6 @@ type FileEntry = {
   draft?: Draft;
   documentId?: string;
   aiAvailable?: boolean;
-  aiBusy?: boolean;
   status: FileStatus;
   step?: string;
   error?: string;
@@ -55,6 +56,8 @@ function UploadInner() {
   const savedQueue = useRef('');
   const lastLayout = useRef<string | null>(null);
   const queueWrites = useRef(Promise.resolve());
+  const transfers = useRef(new Map<string, string>());
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [aiEnabled, setAiEnabled] = useState<boolean>();
   const [uploading, setUploading] = useState(false);
   const dragCounter = useRef(0);
@@ -106,6 +109,12 @@ function UploadInner() {
     savedQueue.current = key;
     queueWrites.current = queueWrites.current.then(async () => {
       revision.current = await writeLabQueue(revision.current, queued, active);
+      // Leave the original on the gateway if the local queue could not be persisted.
+      for (const [id, ticket] of transfers.current) {
+        if (!queued.some(item => item.id === id)) continue;
+        transfers.current.delete(id);
+        void apiFetch('/api/gateway/labs/telegram/' + ticket, { method: 'DELETE' }).catch(() => {});
+      }
     });
     void queueWrites.current.catch(() => setQueueError(true));
   }, [files, activeLayout, queueReady, queueError]);
@@ -172,14 +181,13 @@ function UploadInner() {
     );
   }, []);
 
-  const parseEntry = async (entry: FileEntry, useAi = false) => {
-    setFiles(prev => prev.map(f => f.id !== entry.id ? f : useAi
-      ? { ...f, aiBusy: true, error: undefined } : { ...f, status: 'uploading' }));
+  const parseEntry = async (entry: FileEntry) => {
+    setFiles(prev => prev.map(f => f.id !== entry.id ? f : { ...f, status: 'uploading' }));
 
     try {
       const fd = new FormData();
-      fd.append('file', entry.file as File);
-      const r = await apiFetch(useAi ? '/api/gateway/labs/commit-pdf' : '/api/gateway/labs/commit-pdf?review=layout', { method: 'POST', body: fd });
+      fd.append('file', await uploadPdf(entry.file as File));
+      const r = await apiFetch('/api/gateway/labs/commit-pdf?review=layout', { method: 'POST', body: fd });
 
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
@@ -216,7 +224,7 @@ function UploadInner() {
       setFiles((prev) =>
         prev.map((f) =>
           f.id === entry.id
-            ? { ...f, status: useAi ? 'layout' : 'error', error, aiBusy: false }
+            ? { ...f, status: 'error', error }
             : f
         )
       );
@@ -308,6 +316,19 @@ function UploadInner() {
 
       {queueError && <p className="msg msg--error" role="status">{t('upload.queueStorageError')}</p>}
       {!queueReady && <p className="muted" role="status">{t('upload.restoringQueue')}</p>}
+
+      {queueReady && <TelegramLabInbox requested={sp.get('telegram')} disabled={uploading}
+        onOpen={(ticket, file) => {
+          const existing = files.find(item => item.sha256 === ticket.sha256 && item.status === 'layout');
+          const id = existing?.id ?? 'telegram-' + ticket.id;
+          if (!existing) {
+            transfers.current.set(id, ticket.id);
+            setFiles(prev => [{ id, file, status: 'layout', sha256: ticket.sha256 }, ...prev]);
+          } else if (!queueError) {
+            void queueWrites.current.then(() => apiFetch('/api/gateway/labs/telegram/' + ticket.id, { method: 'DELETE' })).catch(() => {});
+          }
+          setActiveLayout(id);
+        }} />}
 
       {/* Drop zone */}
       <FileButton
@@ -477,7 +498,7 @@ function UploadInner() {
                   />
                 )}
 
-                {(entry.status === 'pending' || entry.status === 'error' || entry.status === 'layout') && !uploading && !entry.aiBusy && (
+                {(entry.status === 'pending' || entry.status === 'error' || entry.status === 'layout') && !uploading && (
                   <button
                     aria-label={t('upload.removeQueuedFile', { name: entry.file.name })}
                     onClick={() => removeFile(entry.id)}
@@ -514,18 +535,24 @@ function UploadInner() {
 
               {entry.status === 'layout' && entry.file instanceof File && entry.sha256 && (
                 <div className="lab-layout-options">
-                  <LabLayoutReview entryId={entry.id} file={entry.file} sha256={entry.sha256} active={activeLayout === entry.id} disabled={uploading || entry.aiBusy}
+                  {previewId === entry.id && <LabAiPreview file={entry.file} sha256={entry.sha256}
+                    onClose={() => setPreviewId(null)}
+                    onDraft={draft => {
+                      setPreviewId(null); setActiveLayout(null);
+                      setFiles(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'review', draft, error: undefined } : f));
+                    }} />}
+                  <LabLayoutReview entryId={entry.id} file={entry.file} sha256={entry.sha256} active={activeLayout === entry.id} disabled={uploading}
                     onOpen={() => setActiveLayout(entry.id)} onClose={() => setActiveLayout(null)}
                     aiAction={(aiEnabled ?? entry.aiAvailable)
-                      ? <button type="button" className="btn btn--ghost" disabled={uploading || entry.aiBusy}
-                          onClick={() => { setActiveLayout(null); void parseEntry(entry, true); }}>
-                          {t(entry.aiBusy ? 'upload.aiWorking' : 'upload.useAi')}
+                      ? <button type="button" className="btn btn--ghost" disabled={uploading}
+                          onClick={() => setPreviewId(entry.id)}>
+                          {t('upload.useAi')}
                         </button>
                       : <a className="btn btn--ghost" href="/settings/ai">{t('upload.connectAi')}</a>}
                     onSaved={result => {
                       const index = files.findIndex(file => file.id === entry.id);
                       const remaining = [...files.slice(index + 1), ...files.slice(0, index)];
-                      const next = remaining.find(file => file.status === 'layout' && !file.aiBusy);
+                      const next = remaining.find(file => file.status === 'layout');
                       setActiveLayout(next?.id ?? null);
                       setFiles(prev => prev.map(f => f.id === entry.id ? { ...f, ...result,
                         status: result.already ? 'duplicate' : 'done', error: undefined } : f));
@@ -544,7 +571,12 @@ function UploadInner() {
                   <LabsReviewPanel
                     sha256={entry.sha256}
                     draft={entry.draft}
-                    onSaved={(r) => setFiles((prev) => prev.map((f) => (f.id === entry.id ? { ...f, status: 'done', inserted: r.inserted, labName: r.labName || undefined, docDate: r.docDate || undefined, draft: undefined } : f)))}
+                    file={entry.file instanceof File ? entry.file : undefined}
+                    onChange={draft => setFiles(prev => prev.map(f => f.id === entry.id ? { ...f, draft } : f))}
+                    onSaved={r => setFiles(prev => prev.map(f => f.id === entry.id ? {
+                      ...f, status: r.already ? 'duplicate' : 'done', documentId: r.documentId,
+                      inserted: r.inserted, labName: r.labName || undefined, docDate: r.docDate || undefined, draft: undefined,
+                    } : f))}
                     onDiscard={() => removeFile(entry.id)}
                   />
                 </div>

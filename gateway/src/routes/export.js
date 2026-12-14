@@ -5,7 +5,7 @@
 import archiver from 'archiver';
 import * as fileStore from '../lib/files.js';
 import { transaction } from '../lib/db.js';
-import { todayKey, DEFAULT_TZ } from '../lib/dates.js';
+import { todayKey, DEFAULT_TZ, reportRange } from '../lib/dates.js';
 import { userLanguage } from '../lib/userLocale.js';
 import { t } from '../lib/i18n.js';
 import { displayUnit } from '../../../shared/units.js';
@@ -25,10 +25,12 @@ const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n;]/.
 export default async function exportRoutes(app) {
   // Markdown dossier for a general-purpose AI app (upload as a file into Claude / ChatGPT and ask there)
   app.get('/export/dossier.md', { preHandler: app.authenticate }, async (req, reply) => {
-    const DAY = /^\d{4}-\d{2}-\d{2}$/;
     const q = req.query || {};
+    const tz = req.user.tz || DEFAULT_TZ;
+    const period = reportRange(q, todayKey(tz), 365);
+    if (!period) return reply.code(400).send({ error: 'report_period_invalid' });
     const md = await buildDossierMarkdown(req.user.sub, {
-      tz: req.user.tz || DEFAULT_TZ, from: DAY.test(q.from || '') ? q.from : undefined, to: DAY.test(q.to || '') ? q.to : undefined,
+      tz, ...period,
       withNotes: q.notes !== '0', withAi: q.ai === '1', allLabs: q.all_labs === '1', withDocs: q.docs !== '0',
     });
     const name = t(await userLanguage(req.user.sub), 'exportArchive.dossierName', { date: todayKey(req.user.tz || DEFAULT_TZ), ext: q.format === 'txt' ? 'txt' : 'md' });
@@ -55,7 +57,9 @@ export default async function exportRoutes(app) {
       await transaction(async (client) => {
         await client.query('set transaction isolation level repeatable read, read only');
         const tables = (await client.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`)).rows.map((r) => r.table_name).filter((t) => !SKIP.has(t));
-        snapshotFiles = await fileStore.list('uploads', { recursive: true });
+        // Pending AI drafts and import staging files are temporary and cannot be restored.
+        snapshotFiles = (await fileStore.list('uploads', { recursive: true }))
+          .filter(f => !f.name.startsWith('pending' + path.sep) && !f.name.endsWith('.tmp'));
         const userCols = new Set((await client.query(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'user_id'`)).rows.map((r) => r.table_name));
         for (const t of tables) {
           const sql = t === 'app_settings' ? `select key, value, updated_at from app_settings` : t === 'users' ? `select id, email, timezone, locale, prefs, sex, created_at from users where id = $1` : userCols.has(t) ? `select * from "${t}" where user_id = $1` : `select * from "${t}"`;

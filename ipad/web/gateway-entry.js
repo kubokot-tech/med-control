@@ -45,7 +45,6 @@ import setupRoutes from '../../gateway/src/routes/setup.js';
 import localeRoutes from '../../gateway/src/routes/locale.js';
 import labRefsRoutes from '../../gateway/src/routes/labRefs.js';
 import contactsRoutes from '../../gateway/src/routes/contacts.js';
-import mcpRoutes from '../../gateway/src/routes/mcp.js';
 import patientRoutes from '../../gateway/src/routes/patient.js';
 import homeRoutes from '../../gateway/src/routes/home.js';
 import { edition, platform } from '../../gateway/src/lib/edition.js';
@@ -53,8 +52,9 @@ import { nextDoseDay } from '../../gateway/src/lib/schedule.js';
 import { startScheduler } from '../../gateway/src/lib/scheduler.js';
 import { HARDCODED_USER_ID, passwordConfirmed } from '../../gateway/src/lib/auth.js';
 import { recognizeLabPage } from '../../gateway/src/lib/ocr.js';
+import { commitAiReview } from '../../gateway/src/lib/labAiReview.js';
 import { commitLayoutReview } from '../../gateway/src/lib/labLayoutReview.js';
-import { commitLabsPdf, commitPdfFailure } from '../../gateway/src/lib/labsCommit.js';
+import { reviewLabUpload, commitPdfFailure } from '../../gateway/src/lib/labsCommit.js';
 import { createMilestonesBatch, attachToMilestone } from '../../gateway/src/lib/milestones.js';
 import { detectMime, safeMime, storeAttachment } from '../../gateway/src/lib/attachmentsStore.js';
 import { createNote, parseMarkdownImport } from '../../gateway/src/lib/notes.js';
@@ -130,7 +130,7 @@ async function boot() {
   const routes = { authRoutes, labsRoutes, labsExportRoutes, labSampleRoutes, attachmentsRoutes, medsRoutes, timelineRoutes,
     symptomsRoutes, alertsRoutes, milestonesRoutes, imagingRoutes, notifyRoutes, reportRoutes, aiRoutes, appointmentsRoutes,
     infusionsRoutes, exportRoutes, notesRoutes, healthRoutes, searchRoutes, protocolRoutes, setupRoutes, localeRoutes, labRefsRoutes,
-    contactsRoutes, mcpRoutes, patientRoutes, homeRoutes };
+    contactsRoutes, patientRoutes, homeRoutes };
   for (const [name, r] of Object.entries(routes)) { await app.register(r); await app.after(); mark(name); }
   await app.ready();
   mark('routes');
@@ -186,12 +186,13 @@ async function ownerTz() {
 
 // The upload screen already holds the bytes. Feeding them through multipart (app.inject) never finishes on the
 // device: the handler starts and then waits on the file stream. Call the same commit the route calls.
-async function commitPdf({ filename, bytes, layoutReview = false } = {}) {
+async function commitPdf({ filename, bytes, review, approval } = {}) {
   await ready;
   const buf = bytes instanceof Uint8Array && !Buffer.isBuffer(bytes) ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : Buffer.from(bytes || []);
   if (buf.length > FILE_MAX) return json(413, { error: 'too_large' });
   try {
-    const r = await commitLabsPdf({ userId: HARDCODED_USER_ID, buf, filename: filename || 'file.pdf', layoutReview });
+    const r = await reviewLabUpload({ userId: HARDCODED_USER_ID, buf, filename: filename || 'file.pdf', review, approval });
+    if (review === 'ai-preview') return json(200, r);
     if (r.via === 'layout') return json(200, r);
     if (r.needsReview) return json(200, { ok: false, needsReview: true, sha256: r.sha256, draft: r.draft });
     return json(200, { ok: true, sha256: r.sha256, inserted: r.inserted, already: r.already, documentId: r.documentId, eventId: r.eventId, alertsRaised: r.alertsRaised, labName: r.labName, docDate: r.docDate });
@@ -208,6 +209,14 @@ async function recognizeLayoutPage({ bytes }) {
   const buf = toBuf(bytes);
   if (buf.length > 10 * 1024 * 1024) return json(413, { error: 'too_large' });
   try { return json(200, await recognizeLabPage(buf)); }
+  catch (e) { return caught(e); }
+}
+
+async function commitAiReviewPdf({ filename, bytes, draft }) {
+  await ready;
+  const buf = toBuf(bytes);
+  if (buf.length > FILE_MAX) return json(413, { error: 'too_large' });
+  try { return json(200, await commitAiReview({ userId: HARDCODED_USER_ID, draft, upload: { buf, filename } })); }
   catch (e) { return caught(e); }
 }
 
@@ -402,7 +411,8 @@ const queued = (fn, readsOnly = false) => (...args) => gate(() => {
 });
 globalThis.mcGateway = {
   ready: ready.then(() => marks), nextDoseDay,
-  request: queued(request, true), commitPdf: queued(commitPdf), commitLayout: queued(commitLayout), recognizeLayoutPage, milestoneBatch: queued(milestoneBatch),
+  request: queued(request, true), commitPdf: queued(commitPdf), commitLayout: queued(commitLayout),
+  commitAiReviewPdf: queued(commitAiReviewPdf), recognizeLayoutPage, milestoneBatch: queued(milestoneBatch),
   milestoneAttach: queued(milestoneAttach), attachmentGet: queued(attachmentGet), notesImport: queued(notesImport),
   noteFiles: queued(noteFiles), appointmentReport: queued(appointmentReport), anamnesisExtract: queued(anamnesisExtract),
   labSample: queued(labSample), importArchiveFile: queued(importArchiveFile),

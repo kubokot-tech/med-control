@@ -163,3 +163,49 @@ test('scripts/lab-samples.mjs prints a sample with control and invisible charact
   assert.match(shown, /y{2000} \[…ещё 500 зн\.\]/, 'an overlong line is cut');
   assert.equal((await run(['delete', id])).code, 0);
 });
+
+test('expiry is bounded and ignores unrelated files, concurrent writes respect capacity', async (t) => {
+  const { writeFileSync, rmSync } = await import('node:fs');
+  for (const retainDays of [0, -1, NaN, 181, 1.5]) {
+    assert.throws(() => createSamplesService({ dir, token: TOKEN, retainDays }), /RETAIN_DAYS/);
+  }
+  const store = mkdtempSync(path.join(tmpdir(), 'samples-capacity-'));
+  const instance = createSamplesService({ dir: store, token: TOKEN, maxStored: 1 });
+  const srv = createServer(instance.handler);
+  t.after(async () => {
+    await new Promise((resolve) => srv.close(resolve));
+    rmSync(store, { recursive: true, force: true });
+  });
+  const other = path.join(store, 'other.json');
+  writeFileSync(other, '{}');
+  utimesSync(other, new Date(0), new Date(0));
+  assert.equal(await instance.expire(), 0);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${srv.address().port}/api/samples`;
+  const requests = Array.from({ length: 5 }, () => fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sample),
+  }));
+  assert.deepEqual((await Promise.all(requests)).map((r) => r.status).sort(), [201, 503, 503, 503, 503]);
+  assert.equal((await fetch(url, { headers: { Authorization: TOKEN } })).status, 401);
+  assert.equal(readdirSync(store).length, 2);
+});
+
+test('the administrator CLI rejects plain HTTP outside loopback and never follows a redirect', async (t) => {
+  const script = fileURLToPath(new URL('../../scripts/lab-samples.mjs', import.meta.url));
+  let hits = 0;
+  const srv = createServer((req, res) => {
+    hits++;
+    if (req.url === '/redirect') res.writeHead(307, { Location: '/target' });
+    res.end('{"samples":[]}');
+  });
+  t.after(() => new Promise((resolve) => srv.close(resolve)));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const run = (url) => new Promise((resolve) => {
+    execFile(process.execPath, [script, 'list'], {
+      env: { PATH: process.env.PATH, LAB_SAMPLES_URL: url, LAB_SAMPLES_TOKEN: TOKEN }, cwd: tmpdir(),
+    }, (e) => resolve(e?.code || 0));
+  });
+  assert.equal(await run('http://samples.invalid/api/samples'), 3);
+  assert.equal(await run(`http://127.0.0.1:${srv.address().port}/redirect`), 1);
+  assert.equal(hits, 1);
+});

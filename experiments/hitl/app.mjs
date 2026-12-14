@@ -1,4 +1,4 @@
-import { canFinish, createReviewedDraft, downloadReviewedDraft, pendingReviewPages } from './completion.mjs';
+import { canFinish, collectionDate, createReviewedDraft, downloadReviewedDraft, pendingReviewPages } from './completion.mjs';
 import { findChartPages } from './charts.mjs';
 import { detectTables } from './detect.mjs';
 import { containsPoint, extractRegion, fitsPage, isLegacyTemplate, isRegion, isTemplate,
@@ -766,11 +766,29 @@ overlay.ondblclick = event => {
   render();
 };
 
+async function pageTextItems(page) {
+  // Older WKWebView supports stream readers but not the async iteration used by PDF.js.
+  if (page.isPureXfa || typeof ReadableStream.prototype[Symbol.asyncIterator] === 'function') {
+    return (await page.getTextContent()).items;
+  }
+  const reader = page.streamTextContent().getReader();
+  const items = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return items;
+      items.push(...value.items);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function pageData(state, number) {
   if (!state.pending.has(number)) {
     const pending = state.pdf.getPage(number).then(async page => {
       const viewport = page.getViewport({ scale: 1 });
-      const { items } = await page.getTextContent();
+      const items = await pageTextItems(page);
       const data = {
         page, w: viewport.width, h: viewport.height,
         items: items.filter(item => item.str?.trim()).map(item => {
@@ -1209,8 +1227,15 @@ element('export-draft').onclick = async () => {
   const draft = createReviewedDraft(source, currentGroups());
   if (!draft) return;
   if (host) {
-    if (!element('report-details').reportValidity()) return;
-    draft.doc_date = element('report-date').value;
+    const input = element('report-date');
+    const date = collectionDate(input.value, locale);
+    if (!date) {
+      input.setAttribute('aria-invalid', 'true');
+      status('date-error', input.value.trim() ? 'dateInvalid' : 'dateMissing');
+      input.focus();
+      return;
+    }
+    draft.doc_date = date;
     draft.lab_name = element('report-lab').value.trim() || null;
     element('work').inert = true;
     status('export-status', 'savingReport');
@@ -1235,7 +1260,19 @@ if (host) {
   document.querySelector('.masthead').hidden = true;
   element('report-details').hidden = false;
   element('export-draft').dataset.text = 'saveReport';
-  element('report-date').oninput = element('report-lab').oninput = saveCheckpoint;
+  const date = element('report-date');
+  date.oninput = () => {
+    date.removeAttribute('aria-invalid');
+    status('date-error', null);
+    saveCheckpoint();
+  };
+  element('date-today').onclick = () => {
+    const now = new Date();
+    const parts = [now.getDate(), now.getMonth() + 1, now.getFullYear()].map(n => String(n).padStart(2, '0'));
+    date.value = locale === 'ru' ? parts.join('.') : parts.reverse().join('-');
+    date.dispatchEvent(new Event('input'));
+  };
+  element('report-lab').oninput = saveCheckpoint;
   element('report-details').onsubmit = event => { event.preventDefault(); element('export-draft').click(); };
 }
 status('notice', null);

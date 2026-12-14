@@ -1,9 +1,12 @@
 {
+  "lab_ai_no_text": "Could not read the text. Continue reviewing the PDF without AI.",
+  "lab_ai_too_long": "The document is too long. Continue reviewing the PDF without AI.",
+  "ai_consent_needed": "The AI connection has changed or is off. Check your settings and reopen the preview.",
   "report_sections_required": "Select at least one report section",
   "not_found": "Not found",
   "bad_id": "Invalid ID",
   "invalid_body": "Invalid data in the request",
-  "no_api_key": "AI key not set: add it in Settings → “AI assistant”",
+  "no_api_key": "Check your connection and allow data sharing in AI assistant settings.",
   "empty_file": "Empty file",
   "bad_date": "Invalid date",
   "unsupported_type": "This file type is not supported",
@@ -36,7 +39,7 @@
   "meta_files_mismatch": "The file descriptions do not match the files",
   "item_not_found": "Entry not found",
   "invalid_password": "Wrong password",
-  "password_required": "Confirm the change with your MedControl password",
+  "password_required": "Enter a new password.",
   "invalid_meta": "Invalid file descriptions",
   "invalid_credentials": "Wrong password",
   "internal": "Internal server error",
@@ -73,7 +76,6 @@
   "preset_not_found": "No such protocol preset",
   "setup_needed": "Complete the first-run setup first: set a password",
   "setup_done": "First-run setup is already complete, sign in with your password",
-  "password_required": "Enter a new password.",
   "weak_password": "Password is too simple. It needs at least 10 characters, not digits only, not a keyboard or alphabet run and not a common password like “password2024”",
   "bad_timezone": "Unknown time zone",
   "set_in_env": "This value is set in .env: change it there and restart gateway",
@@ -111,5 +113,7 @@
   "refusal": "The model refused to answer",
   "unsupported_file": "This format cannot be read yet. Use a PDF, a photo or a text file",
   "no_text_in_file": "No text found in the file",
-  "lab_layout_file_mismatch": "This draft belongs to another PDF. Open the original report."
+  "lab_layout_file_mismatch": "This draft belongs to another PDF. Open the original report.",
+  "report_period_invalid": "Check the dates. Start must be on or before end. Neither date can be in the future.",
+  "report_brief_failed": "Could not summarize the medical history. Full text was withheld. Try again, choose full text or uncheck medical history."
 }

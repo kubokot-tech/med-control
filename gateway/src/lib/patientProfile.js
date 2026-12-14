@@ -17,7 +17,7 @@ import { refText } from './labsQuery.js';
 import { dayStatuses } from './medsDays.js';
 import { patientCard, ageOn, yearsText } from './patientCard.js';
 import { extractMethodLabel } from './extractMethod.js';
-import { aiFormat, aiNumber, aiDate } from './aiFormat.js';
+import { aiFormat, aiNumber, aiDate, aiLabNumber, aiLabValue } from './aiFormat.js';
 import { has, raw, t } from './i18n.js';
 import { alertMessage } from './alerts.js';
 import { doseNote, doseUnit, milestoneTitle, modalityLabel, unitAtEnd } from './eventText.js';
@@ -177,9 +177,15 @@ async function buildPatientProfileUncached(userId, { tz, language }) {
 export async function milestoneDocs(pool, userId, caps) {
   const { extractsForAi } = await import('./extracts.js');
   const files = await pool.query(`select a.sha256, a.filename, m.date::text as date, m.title from milestones m join attachments a on a.event_id = m.event_id
-     where m.user_id = $1 and m.kind <> 'ai_review' order by m.date, a.created_at`, [userId]);
+     where m.user_id = $1 and m.kind <> 'ai_review'
+       and ($2::date is null or m.date >= $2) and ($3::date is null or m.date <= $3)
+     order by m.date, a.created_at`, [userId, caps.from ?? null, caps.to ?? null]);
   const texts = await extractsForAi(userId, files.rows, caps);
   return texts.map((t) => ({ ...t, ...files.rows.find((f) => f.sha256 === t.sha256) }));
+}
+
+export function milestoneLine(m, lang) {
+  return `• ${aiDay(m.date, lang)}, ${kindWord(m.kind, lang)}, ${m.tone}: ${milestoneTitle(m.kind, m.title, lang)}${m.notes ? `\n  ${m.notes.replace(/\s+/g, ' ')}` : ''}`;
 }
 
 export async function buildFullDossier(userId, { tz = DEFAULT_TZ, language } = {}) {
@@ -195,7 +201,7 @@ export async function buildFullDossier(userId, { tz = DEFAULT_TZ, language } = {
     pool.query('select lesion_id, study_id, size_mm, note from lesion_measurements where user_id = $1', [userId]),
     pool.query(`select subject_id as ym, text from ai_comments where user_id = $1 and subject_type = 'labs_month' order by subject_id desc, created_at desc limit 1`, [userId]),
     pool.query(`select * from (
-        select t.canonical_key as key, r.collected_at, r.value_numeric, r.unit_canonical as unit, r.ref_low, r.ref_high,
+        select t.canonical_key as key, r.collected_at, r.value_numeric, r.value_text, r.unit_canonical as unit, r.ref_low, r.ref_high,
                row_number() over (partition by t.canonical_key order by r.collected_at desc) as rn
           from lab_results_eff r join lab_tests t on t.id = r.test_id
          where r.user_id = $1 and t.canonical_key is not null and r.value_numeric is not null
@@ -205,7 +211,7 @@ export async function buildFullDossier(userId, { tz = DEFAULT_TZ, language } = {
   const keys = new Set(keyKeys());
   const lines = [await buildPatientProfile(userId, { tz, language: lang })];
   lines.push('', say('milestones'));
-  for (const m of ms.rows) lines.push(`• ${dateRu(m.date)}, ${kindWord(m.kind, lang)}, ${m.tone}: ${milestoneTitle(m.kind, m.title, lang)}${m.notes ? `\n  ${m.notes.replace(/\s+/g, ' ')}` : ''}`);
+  for (const m of ms.rows) lines.push(milestoneLine(m, lang));
   const docs = await milestoneDocs(pool, userId, { each: 6000, total: 60000, language: lang });
   if (docs.length) {
     lines.push('', say('documents'));
@@ -222,7 +228,7 @@ export async function buildFullDossier(userId, { tz = DEFAULT_TZ, language } = {
   for (const r of keyLabs.rows) { if (!keys.has(r.key)) continue; if (!byKey.has(r.key)) byKey.set(r.key, []); byKey.get(r.key).push(r); }
   if (byKey.size) {
     lines.push('', say('keyLabs'));
-    for (const [k, xs] of byKey) lines.push(`${markerName(k, lang)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${fmt(h.value_numeric)}`).join('; ') + ` ${displayUnit(xs[0].unit, lang) || ''}` + (refText(xs[0].ref_low, xs[0].ref_high) ? t(lang, 'aiContext.reference', { ref: refText(xs[0].ref_low, xs[0].ref_high, fmt) }) : ''));
+    for (const [k, xs] of byKey) lines.push(`${markerName(k, lang)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${aiLabValue(h, lang)}`).join('; ') + ` ${displayUnit(xs[0].unit, lang) || ''}` + (refText(xs[0].ref_low, xs[0].ref_high) ? t(lang, 'aiContext.reference', { ref: refText(xs[0].ref_low, xs[0].ref_high, n => aiLabNumber(n, lang)) }) : ''));
   }
   if (review.rows.length) lines.push('', `${raw(lang, 'aiContext.dossier.lastReview')}${say('lastReviewNote', { ym: review.rows[0].ym })}`, review.rows[0].text);
   return lines.join('\n');

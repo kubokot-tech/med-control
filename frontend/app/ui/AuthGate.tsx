@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getToken } from './labUtils';
+import { getToken, labLink } from './labUtils';
 
 /** Renders children only when a token is present; otherwise sends the user to /login. */
 export default function AuthGate({ children }: { children: React.ReactNode }) {
@@ -11,7 +11,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (getToken()) setOk(true);
-    else router.replace('/login');
+    else router.replace(labLink(true));
   }, [router]);
 
   if (!ok) return null;

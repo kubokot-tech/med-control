@@ -3,6 +3,7 @@
 import { parseDecimal } from '../ui/decimal';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useTranslations } from 'use-intl';
 import Icon from '../ui/icons';
 import BottomSheet from '../ui/BottomSheet';
@@ -28,6 +29,8 @@ export default function InfusionsPage() {
   const common = useTranslations('common');
   const num = (value: string) => parseDecimal(value, common('invalidNumber'));
   const t = useTranslations('infusions');
+  const ai = useTranslations('ai');
+  const [aiEnabled, setAiEnabled] = useState<boolean>();
   const f = useFormat();
   const ed = useEdition();
   const label = useMedLabels();
@@ -56,6 +59,13 @@ export default function InfusionsPage() {
     } catch (e: any) { setErr(String(e?.message || e)); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch('/api/gateway/ai/status', { signal: controller.signal })
+      .then(async r => setAiEnabled(r.ok && (await r.json()).enabled === true))
+      .catch(() => { if (!controller.signal.aborted) setAiEnabled(false); });
+    return () => controller.abort();
+  }, []);
 
   const active = agents.filter((a) => a.active);
   const activeCourses = courses.filter((c) => c.status === 'active');
@@ -210,7 +220,8 @@ export default function InfusionsPage() {
       <div className="card meds-card" style={{ marginBottom: 16 }}>
         <div className="card__title">{t('ai.title')}</div>
         <div className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{t('ai.desc')}</div>
-        <AiAsk subjectType="infusions" subjectId="all" />
+        <AiAsk subjectType="infusions" subjectId="all" enabled={aiEnabled === true} />
+        {aiEnabled === false && <Link href="/settings/ai" className="btn btn--secondary btn--sm">{ai('chat.introConnect')}</Link>}
       </div>
 
       {items === null && !err && <div className="skeleton" style={{ height: 120 }} />}

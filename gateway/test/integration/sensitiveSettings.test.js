@@ -53,7 +53,7 @@ test('right after the wizard (the password was just typed) AI and Telegram conne
   fresh = setup.json().token;
   assert.ok(Math.abs(claims(fresh).pw - nowS()) <= 5, 'the session carries the time the password was typed');
 
-  const ai = await put('/ai/settings', { provider: 'openai', openaiApiKey: 'sk-test-first' }, fresh);
+  const ai = await put('/ai/settings', { provider: 'openai', openaiApiKey: 'sk-test-first', aiConsent: true }, fresh);
   assert.equal(ai.statusCode, 200, ai.body);
   assert.deepEqual([ai.json().provider, ai.json().enabled], ['openai', true]);
   const tg = await put('/notify/telegram', { token: BOT_1 }, fresh);
@@ -201,7 +201,7 @@ test('desktop edition: a local model on 127.0.0.1 connects after signing in with
     const login = await app.inject({ method: 'POST', url: '/auth/login', remoteAddress: '127.0.0.1', payload: { password: PW } });
     assert.equal(login.statusCode, 200, login.body);
     const local = { provider: 'custom', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:14b', modelFast: 'qwen3:14b' };
-    const ok = await put('/ai/settings', local, login.json().token, '127.0.0.1');
+    const ok = await put('/ai/settings', { ...local, aiConsent: true }, login.json().token, '127.0.0.1');
     assert.equal(ok.statusCode, 200, ok.body);
     assert.deepEqual([ok.json().provider, ok.json().enabled, ok.json().model], ['custom', true, 'qwen3:14b']);
     // the same form saved again with another model: nothing sensitive changes, no password

@@ -69,12 +69,17 @@ export function validSample(body) {
  */
 export function createSamplesService({ dir, token, retainDays = 180, perHour = 20, maxStored = 1000, maxClients = MAX_CLIENTS, trustProxy = false, now = Date.now }) {
   if (!token || token.length < 32) throw new Error('SAMPLES_TOKEN is required, at least 32 characters');
+  if (!Number.isInteger(retainDays) || retainDays < 1 || retainDays > 180) throw new Error('SAMPLES_RETAIN_DAYS must be 1..180');
   const expected = digest(token);
+  let pending = Promise.resolve();
   const hits = new Map();
 
   const file = (id) => path.join(dir, `${id}.json`);
-  const ids = async () => (await readdir(dir)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
-  const authorized = (req) => timingSafeEqual(digest((req.headers.authorization || '').replace(/^Bearer /, '')), expected);
+  const ids = async () => (await readdir(dir)).filter((f) => f.endsWith('.json') && ID.test(f.slice(0, -5))).map((f) => f.slice(0, -5));
+  const authorized = (req) => {
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
+    return !!bearer && timingSafeEqual(digest(bearer[1]), expected);
+  };
   const client = (req) => (trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress || '';
 
   function limited(req) {
@@ -108,11 +113,23 @@ export function createSamplesService({ dir, token, retainDays = 180, perHour = 2
     catch (e) { return json(res, e instanceof TooLarge ? 413 : 400, { error: e instanceof TooLarge ? 'too_large' : 'invalid_body' }); }
     const sample = validSample(body);
     if (!sample) return json(res, 400, { error: 'invalid_body' });
+    // One writer per store. A burst of requests must not pass the same capacity check.
+    const save = pending.then(() => store(sample, res));
+    pending = save.catch(() => {});
+    return save;
+  }
+
+  async function store(sample, res) {
     if ((await ids()).length >= maxStored) return json(res, 503, { error: 'full' });
     const id = randomBytes(12).toString('hex');
     const tmp = path.join(dir, `.${id}.tmp`);
-    await writeFile(tmp, JSON.stringify({ id, receivedAt: new Date(now()).toISOString(), ...sample }), { mode: 0o600 });
-    await rename(tmp, file(id));
+    try {
+      await writeFile(tmp, JSON.stringify({ id, receivedAt: new Date(now()).toISOString(), ...sample }), { mode: 0o600 });
+      await rename(tmp, file(id));
+    } catch (e) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
     return json(res, 201, { ok: true });
   }
 
@@ -151,7 +168,11 @@ export function createSamplesService({ dir, token, retainDays = 180, perHour = 2
     const edge = now() - retainDays * 24 * HOUR;
     let removed = 0;
     for (const id of await ids()) {
-      if ((await stat(file(id))).mtimeMs < edge) { await rm(file(id), { force: true }); removed += 1; }
+      try {
+        if ((await stat(file(id))).mtimeMs <= edge) { await rm(file(id), { force: true }); removed += 1; }
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e; // An administrator may have just deleted it.
+      }
     }
     for (const [k, v] of hits) if (v.until <= now()) hits.delete(k);
     return removed;
@@ -163,14 +184,17 @@ export function createSamplesService({ dir, token, retainDays = 180, perHour = 2
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dir = process.env.SAMPLES_DIR || '/data';
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   const service = createSamplesService({
     dir, token: process.env.SAMPLES_TOKEN,
     retainDays: Number(process.env.SAMPLES_RETAIN_DAYS || 180),
     trustProxy: process.env.SAMPLES_TRUST_PROXY === '1',
   });
+  // A crash between write and rename can leave a partial sample outside the expiry pass.
+  for (const f of await readdir(dir)) if (/^\.[a-f0-9]{24}\.tmp$/.test(f)) await rm(path.join(dir, f));
   await service.expire();
-  setInterval(() => service.expire().catch(() => {}), HOUR).unref();
+  setInterval(() => service.expire().catch(() => console.error('samples: expiry failed')), HOUR).unref();
   const port = Number(process.env.PORT || 3900);
-  createServer(service.handler).listen(port, () => console.log(`samples: listening on ${port}`));
+  const host = process.env.SAMPLES_HOST || '127.0.0.1';
+  createServer(service.handler).listen(port, host, () => console.log(`samples: listening on ${host}:${port}`));
 }

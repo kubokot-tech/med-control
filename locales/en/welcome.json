@@ -136,6 +136,8 @@
     "failed": "The service did not answer the check. Check the key and the balance; the key was not saved.",
     "passwordLabel": "MedControl password",
     "passwordHint": "More than 15 minutes have passed since you signed in. The AI service decides where your data goes, so connecting it is confirmed with the password.",
+    "dataStore": "AI answers can contain errors. Review them with your doctor. You can skip this step and connect AI later.",
+    "otherStore": "You can also connect DeepSeek or your own model in AI assistant settings.",
     "other": "DeepSeek, YandexGPT and your own model can be connected later in Settings → AI assistant."
   },
   "labs": {
@@ -146,10 +148,12 @@
     "state": {
       "busy": "Reading…",
       "duplicate": "This report is already uploaded",
-      "review": "The rows need checking: add it on the <link>Upload tab</link>",
+      "review": "Queued for review",
       "error": "{reason}"
     },
-    "hint": "Without AI, reports from known labs are read; the list is on the Upload tab. Check values against the original report."
+    "review": "Review against PDF",
+    "queueError": "Could not save this PDF to the queue. Select it again in Labs → Upload.",
+    "hint": "MedControl reads familiar lab reports automatically. Other PDFs stay in the queue on the Upload tab. Their results appear in the table after you review them. No AI is required."
   },
   "done": {
     "title": "All set",

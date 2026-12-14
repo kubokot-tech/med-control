@@ -1,7 +1,7 @@
 /**
  * Server or desktop edition (docs/DESKTOP.md). One code base: DTC_EDITION=desktop switches off what a desktop app
  * cannot do, and the interface keeps those features in place with «доступно только в серверной версии».
- * DTC_EDITION=ipad is the desktop edition plus what the iPad does not do (Telegram): reminders there are
+ * DTC_EDITION=ipad is the desktop edition plus what the iPad does not do (Telegram and the MCP HTTP endpoint): reminders there are
  * iOS notifications, not the bot.
  */
 import { conflict } from './errors.js';
@@ -25,7 +25,7 @@ export const platform = () => (rawEdition() === 'ipad' ? 'ipad' : edition());
 export const SERVER_ONLY = ['appleHealth', 'dicom', 'backups', 'passkeys', 'egress'];
 
 /** Also off on iPad. The desktop app still has them. */
-export const IPAD_ONLY = ['telegram'];
+export const IPAD_ONLY = ['telegram', 'mcp'];
 
 export const available = (feature) => {
   if (platform() === 'ipad' && IPAD_ONLY.includes(feature)) return false;

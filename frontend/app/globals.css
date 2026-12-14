@@ -961,3 +961,14 @@ a.contact-card__line { color: var(--link); }
 @media (max-width: 650px) {
   .lab-layout-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
 }
+
+.lab-ai-preview {
+  width: min(94vw, 780px); max-height: 92dvh; padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--border); border-radius: 14px; color: var(--fg); background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.lab-ai-preview[open] { display: flex; flex-direction: column; gap: 12px; }
+.lab-ai-preview::backdrop { background: rgb(0 0 0 / 48%); }
+.lab-ai-preview h2, .lab-ai-preview p { margin: 0; }
+.lab-ai-preview textarea { width: 100%; min-height: 8rem; font-size: 14px; }
+.lab-ai-preview .lab-layout-actions { justify-content: flex-end; }

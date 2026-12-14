@@ -1,4 +1,8 @@
 import { createRequire } from 'node:module';
+import { lib } from '../../../gateway/src/lib/pdfText.js';
+import { findChartPages } from '../charts.mjs';
+import { detectTables } from '../detect.mjs';
+import { extractRegion } from '../layout.mjs';
 
 const require = createRequire(new URL('../../../gateway/package.json', import.meta.url));
 const PDFDocument = require('pdfkit');
@@ -86,4 +90,32 @@ export async function makeFixture({ extra = false, swapped = false, ambiguous = 
   }
   pdf.end();
   return { bytes: await output, expected };
+}
+
+// Use the same coordinates and text layer as app.mjs.
+export async function inspectPdf(bytes) {
+  const pdfjs = await lib();
+  const task = pdfjs.getDocument({ data: Uint8Array.from(bytes), useSystemFonts: true });
+  const pdf = await task.promise;
+  const pages = [];
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const view = page.getViewport({ scale: 1 });
+      const { items } = await page.getTextContent();
+      pages.push({
+        page, w: view.width, h: view.height,
+        items: items.filter(item => item.str?.trim()).map(item => {
+          const [x, base] = view.convertToViewportPoint(item.transform[4], item.transform[5]);
+          return { x, y: base - item.height * 0.35, w: item.width, h: item.height, text: item.str.trim() };
+        }),
+      });
+    }
+    const detection = detectTables(pages);
+    const charts = await findChartPages(pages, detection, pdfjs);
+    const parsed = detection.marks.map(mark => extractRegion(mark, pages[mark.page - 1].items));
+    return { ...detection, parsed, pages, charts };
+  } finally {
+    await task.destroy();
+  }
 }

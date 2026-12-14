@@ -43,7 +43,7 @@ One installation holds one person's history. You can take a PDF report to an app
 
 In a build from the current source, MedControl saves results from layouts it knows automatically. For a new layout, it opens a draft alongside the original. It reads pages without selectable text locally. Check the rows, enter the sample collection date and confirm to save.
 
-You can upload several PDFs together. MedControl remembers the queue and edits in the same browser. If you have connected an AI assistant, you can separately choose **Recognize with AI** for an unfamiliar report. [How lab upload works (in Russian)](docs/OVERVIEW.md#загрузить)
+You can upload several PDFs together. MedControl remembers the queue and edits in the same browser. If you have connected an AI assistant, you can separately choose **Recognize with AI** for an unfamiliar report. You can check the recipient and edit the text before sending. The original PDF stays in MedControl. [How lab upload works (in Russian)](docs/OVERVIEW.md#загрузить)
 
 ## Where your data stays
 

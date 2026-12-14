@@ -7,7 +7,7 @@
 import { pool, transaction } from './db.js';
 import { markerName, keyKeys } from './canonical.js';
 import { llmChat } from './llm.js';
-import { aiFormat, aiNumber } from './aiFormat.js';
+import { aiFormat, aiLabNumber, aiLabValue } from './aiFormat.js';
 import { patientPrompt, prompt } from './aiPrompts.js';
 import { buildPatientProfile, aiDay, localYmd } from './patientProfile.js';
 import { DEFAULT_TZ } from './dates.js';
@@ -17,6 +17,7 @@ import { kindLabel } from './eventText.js';
 import { userLanguage } from './userLocale.js';
 import { t } from './i18n.js';
 import { LANGUAGES } from '../../../shared/format.js';
+import { rangeFlag } from '../../../shared/labBounds.js';
 import { displayUnit } from '../../../shared/units.js';
 
 /** «март 2026», «March 2026». */
@@ -33,7 +34,7 @@ export async function monthsWithLabs(userId) {
 
 export async function buildMonthContext(userId, ym, language) {
   const say = (key, args) => t(language, `aiContext.monthly.${key}`, args);
-  const fmt = (n) => aiNumber(n, 3, language);
+  const fmt = (n) => aiLabNumber(n, language);
   const dateRu = (d) => aiDay(d, language);
   const unit = (u) => displayUnit(u, language) || '';
   const from = `${ym}-01`;
@@ -48,7 +49,7 @@ export async function buildMonthContext(userId, ym, language) {
 
   const keys = [...new Set(results.map((r) => r.key).filter(Boolean))];
   const hist = (await pool.query(
-    `select t.canonical_key as key, r.collected_at, r.value_numeric, r.unit_canonical as unit
+    `select t.canonical_key as key, r.collected_at, r.value_numeric, r.value_text, r.unit_canonical as unit
        from lab_results_eff r join lab_tests t on t.id = r.test_id
       where r.user_id = $1 and t.canonical_key = any($2) and r.value_numeric is not null
         and r.collected_at >= ($3::date - interval '6 months') and r.collected_at < $3::date
@@ -62,7 +63,7 @@ export async function buildMonthContext(userId, ym, language) {
   const missingKeys = keyKeys().filter((k) => !keys.includes(k));
   const lastKnown = missingKeys.length ? (await pool.query(
     `select * from (
-       select t.canonical_key as key, r.collected_at, r.value_numeric, r.unit_canonical as unit, r.ref_low, r.ref_high,
+       select t.canonical_key as key, r.collected_at, r.value_numeric, r.value_text, r.unit_canonical as unit, r.ref_low, r.ref_high,
               row_number() over (partition by t.canonical_key order by r.collected_at desc) as rn
          from lab_results_eff r join lab_tests t on t.id = r.test_id
         where r.user_id = $1 and t.canonical_key = any($2) and r.value_numeric is not null
@@ -85,28 +86,25 @@ export async function buildMonthContext(userId, ym, language) {
     lines.push(say(cat === 'blood' ? 'blood' : cat === 'urine' ? 'urine' : 'other'));
     for (const r of rows) {
       const name = r.key ? markerName(r.key, language) : r.code;
-      const v = r.value_numeric != null ? fmt(r.value_numeric) : (r.value_text || '');
+      const v = aiLabValue(r, language);
       const ref = r.ref_low != null && r.ref_high != null ? `${fmt(r.ref_low)}–${fmt(r.ref_high)}` : r.ref_low != null ? `≥${fmt(r.ref_low)}` : r.ref_high != null ? `≤${fmt(r.ref_high)}` : '';
-      let flag = '';
-      if (r.value_numeric != null) {
-        if (r.ref_high != null && Number(r.value_numeric) > Number(r.ref_high)) { flag = say('high'); flagged++; }
-        else if (r.ref_low != null && Number(r.value_numeric) < Number(r.ref_low)) { flag = say('low'); flagged++; }
-        else if (ref) flag = t(language, 'aiContext.labs.normal');
-      }
+      const status = rangeFlag(r.value_numeric, r.ref_low, r.ref_high, r.value_text);
+      const flag = status === 'ok' ? t(language, 'aiContext.labs.normal') : status ? say(status) : '';
+      if (status === 'low' || status === 'high') flagged++;
       lines.push(`${name} | ${dateRu(r.collected_at)} | ${v} | ${unit(r.unit)} | ${ref} | ${flag}`);
     }
     lines.push('');
   }
   if (histByKey.size) {
     lines.push(say('history'));
-    for (const [k, xs] of histByKey) lines.push(`${markerName(k, language)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${fmt(h.value_numeric)}`).join('; ') + ` ${unit(xs[0].unit)}`.trimEnd());
+    for (const [k, xs] of histByKey) lines.push(`${markerName(k, language)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${aiLabValue(h, language)}`).join('; ') + ` ${unit(xs[0].unit)}`.trimEnd());
   }
   if (lastByKey.size) {
     lines.push('');
     lines.push(say('lastKnown'));
     for (const [k, xs] of lastByKey) {
       const ref = refText(xs[0].ref_low, xs[0].ref_high) ? t(language, 'aiContext.reference', { ref: refText(xs[0].ref_low, xs[0].ref_high, fmt) }) : '';
-      lines.push(`${markerName(k, language)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${fmt(h.value_numeric)}`).join('; ') + ` ${unit(xs[0].unit)}${ref}`.trimEnd());
+      lines.push(`${markerName(k, language)}: ` + xs.map((h) => `${dateRu(h.collected_at)} ${aiLabValue(h, language)}`).join('; ') + ` ${unit(xs[0].unit)}${ref}`.trimEnd());
     }
   }
   return { text: lines.join('\n'), resultCount: results.length, flagged, dates: dates.length, lastDate: results.map((r) => r.collected_at).sort().pop() };

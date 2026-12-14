@@ -1,10 +1,13 @@
 /** Runtime settings stored in app_settings; loaded once at start, kept in memory. */
 // db.js is imported lazily so pure modules (llm.js) stay importable without a database.
 const cache = new Map();
+// Outstanding sharing prompts must expire even if a revoked destination is later re-enabled.
+export let aiSettingsRevision = 0;
 const db = () => import('./db.js').then((m) => m.pool);
 
 export async function loadSettings() {
   const r = await (await db()).query('select key, value from app_settings');
+  aiSettingsRevision++;
   cache.clear();
   for (const row of r.rows) cache.set(row.key, row.value);
   return cache.size;
@@ -27,6 +30,7 @@ async function writeSetting(client, key, value) {
 }
 
 function cacheSetting(key, value) {
+  if (key.startsWith('llm_') && (cache.get(key) || '') !== String(value ?? '')) aiSettingsRevision++;
   if (value == null || value === '') cache.delete(key);
   else cache.set(key, String(value));
 }

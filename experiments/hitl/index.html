@@ -129,8 +129,16 @@
             </table>
           </div>
           <div class="export-area">
-            <form id="report-details" class="report-details" hidden>
-              <label><span data-text="reportDate"></span><input id="report-date" type="date" required></label>
+            <form id="report-details" class="report-details" hidden novalidate>
+              <div class="collection-date">
+                <label for="report-date" data-text="reportDate"></label>
+                <div class="date-entry">
+                  <input id="report-date" type="text" inputmode="numeric" autocomplete="off" required
+                    data-placeholder="dateFormat" aria-describedby="date-error" size="11">
+                  <button type="button" id="date-today" data-text="dateToday"></button>
+                </div>
+                <p id="date-error" role="alert"></p>
+              </div>
               <label><span data-text="reportLab"></span><input id="report-lab" maxlength="200" autocomplete="off"></label>
             </form>
             <button type="button" id="export-draft" class="primary" data-text="exportDraft" disabled></button>

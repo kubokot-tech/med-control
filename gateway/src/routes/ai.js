@@ -1,5 +1,5 @@
-import { llmConfig, llmPing, openrouterModels } from '../lib/llm.js';
-import { PROVIDERS, PROVIDER_IDS, validBaseUrl } from '../lib/llmProviders.js';
+import { AI_CONSENT, consentFor, llmConfig, llmPing, openrouterModels } from '../lib/llm.js';
+import { PROVIDERS, PROVIDER_IDS, STORE_AI, allowedModel, validBaseUrl } from '../lib/llmProviders.js';
 import { egressPublicIp } from '../lib/egress.js';
 import { setSetting, getSetting } from '../lib/settings.js';
 import { secretSource, storeSecret } from '../lib/config.js';
@@ -26,7 +26,7 @@ export default async function aiRoutes(app) {
     const c = llmConfig();
     return {
       provider: c.provider, label: c.label, caps: c.caps, model: c.model, modelSource: c.modelSource, modelFast: c.modelFast, modelFastSource: c.modelFastSource,
-      enabled: c.enabled, proxy: maskUrl(c.proxy), customUrl: c.customUrl, folder: c.folder,
+      enabled: c.enabled, configured: c.configured, proxy: maskUrl(c.proxy), customUrl: c.customUrl, folder: c.folder,
       openrouterKeySet: c.keys.openrouter, anthropicKeySet: c.keys.anthropic,
       keySource: Object.fromEntries(PROVIDER_IDS.map((id) => [id, secretSource(PROVIDERS[id].secret)])),
       // what the settings screen offers (llmProviders.js): codes and flags, the interface words them
@@ -44,11 +44,12 @@ export default async function aiRoutes(app) {
   app.put('/ai/settings', { preHandler: app.authenticate }, async (req, reply) => {
     const body = req.body || {};
     const bad = (error, status = 400) => reply.code(status).send({ error });
+    if (STORE_AI && ['yandexApiKey', 'gigachatAuthKey', 'yandexFolder'].some((key) => key in body)) return bad('bad_provider');
     const next = {};
     for (const field of ['model', 'modelFast']) {
       if (!(field in body)) continue;
       const m = String(body[field] || '').trim();
-      if (m.length > 120 || /\s/.test(m)) return bad('bad_model');
+      if (!allowedModel(m) || m.length > 120 || /\s/.test(m)) return bad('bad_model');
       next[field] = m;
     }
     if ('anamnesis' in body) {
@@ -79,14 +80,29 @@ export default async function aiRoutes(app) {
       next.provider = p === 'auto' ? '' : p;
     }
 
+    // Bind permission to the specific service and address shown in the same form.
+    // Previously saved settings and keys alone never count as permission.
+    const grant = body.aiConsent === true;
+    if (grant && (!next.provider || (next.provider === 'custom' && !next.baseUrl))) return bad('bad_provider');
+    const revoke = body.aiConsent === false;
+
+    // Never forward the previous server's saved credential to a new custom address.
+    if ('baseUrl' in next && next.baseUrl !== llmConfig().customUrl && !('customApiKey' in keys)) {
+      if (secretSource('customApiKey') === 'env') return bad('set_in_env', 409);
+      if (secretSource('customApiKey') === 'settings') keys.customApiKey = '';
+    }
+
     // A key in the request always counts (comparing it with the stored one would tell a guess from the key), except
     // removing a key that is not there; the rest counts when it differs from what is set.
-    const sensitive = Object.entries(keys).some(([name, k]) => k || secretSource(name))
+    const sensitive = grant || Object.entries(keys).some(([name, k]) => k || secretSource(name))
       || ('baseUrl' in next && next.baseUrl !== (getSetting('llm_base_url') || ''))
       || ('yandexFolder' in next && next.yandexFolder !== (getSetting('llm_yandex_folder') || ''))
       || ('provider' in next && next.provider !== (getSetting('llm_provider') || ''));
     if (sensitive && !(await sensitiveConfirmed(req, reply))) return reply;
 
+    if (revoke || grant || sensitive) {
+      await setSetting(AI_CONSENT, '');
+    }
     if ('model' in next) await setSetting('llm_model', next.model);
     if ('modelFast' in next) await setSetting('llm_model_fast', next.modelFast);
     if ('anamnesis' in next) await saveAnamnesis(req.user.sub, next.anamnesis, { source: body.source === 'ai_draft' ? 'ai_draft' : 'manual', note: body.note ? String(body.note).slice(0, 200) : null });
@@ -101,6 +117,7 @@ export default async function aiRoutes(app) {
       }
       await setSetting('llm_provider', next.provider);
     }
+    if (grant) await setSetting(AI_CONSENT, consentFor(next.provider, next.baseUrl));
     const c = llmConfig();
     return { provider: c.provider, model: c.model, modelSource: c.modelSource, modelFast: c.modelFast, modelFastSource: c.modelFastSource, enabled: c.enabled };
   });

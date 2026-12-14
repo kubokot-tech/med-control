@@ -23,6 +23,8 @@ before(async () => {
   if (SKIP) return;
   process.env.LLM_PROVIDER = 'custom'; process.env.LLM_BASE_URL = 'https://model.test/v1'; process.env.LLM_MODEL = 'stub';
   db = await setupDb('i18noutput');
+  const { AI_CONSENT, consentFor } = await import('../../src/lib/llm.js');
+  await (await import('../../src/lib/settings.js')).setSetting(AI_CONSENT, consentFor('custom', process.env.LLM_BASE_URL));
   const { CoreError, HTTP_STATUS, errorBody } = await import('../../src/lib/errors.js');
   app = Fastify();
   app.decorate('authenticate', async (req) => { req.user = { sub: USER_ID, tz: TZ }; });
@@ -107,7 +109,8 @@ test('lab exports in Russian keep the «;» table and the decimal comma', { skip
 test('the Markdown file for AI apps and the archive in English', { skip: SKIP }, async () => {
   await setLanguage('en');
   const { buildDossierMarkdown } = await import('../../src/lib/dossierExport.js');
-  await db.pool.query(`insert into ai_comments (user_id, subject_type, subject_id, model, text) values ($1,'labs_month','2026-01','m','Past review')`, [USER_ID]);
+  const month = (await import('../../src/lib/dates.js')).todayKey(TZ).slice(0, 7);
+  await db.pool.query(`insert into ai_comments (user_id, subject_type, subject_id, model, text) values ($1,'labs_month',$2,'m','Past review')`, [USER_ID, month]);
   const { getSetting } = await import('../../src/lib/settings.js');
   assert.equal(getSetting('anamnesis') ?? null, null);
   const md = await buildDossierMarkdown(USER_ID, { tz: TZ, withAi: true });

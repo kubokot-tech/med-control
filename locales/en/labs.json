@@ -108,6 +108,13 @@
     "another": "Send another"
   },
   "upload": {
+    "previewTitle": "Review text for AI",
+    "previewRecipient": "Recipient — {recipient} · {model}",
+    "previewHint": "Only the text below will go to AI. The PDF and filename stay in MedControl. Remove any remaining personal details and check the values and units.",
+    "previewText": "Text to send",
+    "previewPreparing": "Reading the document and masking personal details. Nothing has been sent to AI yet.",
+    "previewBack": "Go back without sending",
+    "previewSend": "Send text to AI",
     "fromTelegram": "from Telegram",
     "rejected": "{n, plural, one {# file skipped} other {# files skipped}}: only PDF is supported",
     "readFailed": "The file could not be read. Choose it again.",
@@ -160,7 +167,10 @@
     "connectAi": "Connect AI for recognition",
     "aiWorking": "AI parsing in progress…",
     "fileMismatch": "This draft belongs to another PDF. Open the original report.",
-    "viewDocument": "Open document"
+    "viewDocument": "Open document",
+    "telegramMissing": "Couldn’t open the file from Telegram. Check the queue or send the PDF to the bot again.",
+    "telegramInbox": "From Telegram",
+    "telegramReview": "Review PDF"
   },
   "manual": {
     "incomplete": "Row {n}: enter both the marker and its result.",

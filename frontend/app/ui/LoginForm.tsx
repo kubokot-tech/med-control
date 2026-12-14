@@ -5,7 +5,7 @@ import { useTranslations } from 'use-intl';
 import { startAuthentication, browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { errorRu } from './api';
 import Icon from './icons';
-import { getToken, signedIn, deviceMark, MIN_PASSWORD } from './labUtils';
+import { getToken, labLink, signedIn, deviceMark, MIN_PASSWORD } from './labUtils';
 import { useEdition } from './edition';
 import { hasTouchSession, touchAvailable, unlockTouch } from './macTouch';
 import RecoveryCode from './RecoveryCode';
@@ -25,7 +25,7 @@ export default function LoginForm() {
   }, [ed.flexiblePassword]);
   async function touchLogin() {
     setLoading(true); setMsg(null);
-    try { await unlockTouch(); window.location.replace('/'); }
+    try { await unlockTouch(); window.location.replace(labLink()); }
     catch { setMsg(t('touch.fallback')); }
     finally { setLoading(false); }
   }
@@ -37,7 +37,7 @@ export default function LoginForm() {
   const [newCode, setNewCode] = useState<string | null>(null);
 
   useEffect(() => {
-    if (getToken()) { window.location.replace('/'); return; }
+    if (getToken()) { window.location.replace(labLink()); return; }
     try { setCanPasskey(browserSupportsWebAuthn()); } catch { setCanPasskey(false); }
     // Fresh install without a password: go to the first-run wizard.
     fetch('/api/gateway/setup/status', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (j?.needed) window.location.replace('/setup'); }).catch(() => {});
@@ -64,7 +64,7 @@ export default function LoginForm() {
       const vj = await v.json().catch(() => ({}));
       if (!v.ok) { setMsg(errorRu(vj, t('loginForm.keyRejected'))); return; }
       await signedIn(vj);
-      window.location.href = '/';
+      window.location.href = labLink();
     } catch {
       setMsg(t('connectionError'));
     } finally {
@@ -96,7 +96,7 @@ export default function LoginForm() {
       if (!v.ok) { setMsg(t('loginForm.keyRejectedRetry')); return; }
       const j = await v.json();
       await signedIn(j);
-      window.location.href = '/';
+      window.location.href = labLink();
     } catch {
       setMsg(t('connectionError'));
     } finally {
@@ -133,7 +133,7 @@ export default function LoginForm() {
         return;
       }
       await signedIn(j);
-      window.location.href = '/';
+      window.location.href = labLink();
     } catch {
       setMsg(t('connectionError'));
     } finally {
@@ -164,7 +164,7 @@ export default function LoginForm() {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="msg msg--ok">{t('loginForm.changed')}</div>
-        <RecoveryCode code={newCode} onDone={() => { window.location.href = '/'; }} doneLabel={t('loginForm.signIn')} />
+        <RecoveryCode code={newCode} onDone={() => { window.location.href = labLink(); }} doneLabel={t('loginForm.signIn')} />
       </div>
     );
   }

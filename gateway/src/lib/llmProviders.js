@@ -47,9 +47,16 @@ export const PROVIDERS = {
   },
 };
 
-export const PROVIDER_IDS = Object.keys(PROVIDERS);
+// The Store shell sets this at launch. Old keys can stay on disk but must never activate a retired service.
+export const STORE_AI = process.env.MC_MAC_STORE === '1';
+export const PROVIDER_IDS = Object.keys(PROVIDERS).filter((id) => !STORE_AI || !['yandex', 'gigachat'].includes(id));
+
+export function allowedModel(model) {
+  return !STORE_AI || !/(?:^|[/:._-])(?:yandex(?:gpt)?|gigachat)(?:$|[/:._0-9-])/i.test(model);
+}
+
 /** Order of the automatic choice when no service is picked: the first one with a key. */
-export const AUTO_ORDER = ['openrouter', 'anthropic', 'openai', 'deepseek', 'yandex', 'gigachat'];
+export const AUTO_ORDER = PROVIDER_IDS.filter((id) => id !== 'custom');
 
 /** A model id of the provider with the Yandex Cloud folder filled in. */
 export const fillModel = (m, { folder = '' } = {}) => String(m || '').replace('{folder}', folder);
@@ -108,6 +115,8 @@ function classifyHost(hostname) {
  * A name that somebody's DNS resolves to an address of the stack is not caught here: no lookup is made.
  */
 export function allowedCustomHost(hostname, { desktop = false } = {}) {
+  const host = String(hostname).toLowerCase().replace(/\.+$/, '');
+  if (STORE_AI && /(^|\.)(yandex\.(net|ru|cloud|com)|yandexcloud\.net|sberbank\.ru|sber\.ru|giga\.chat)$/.test(host)) return false;
   const kind = classifyHost(hostname);
   return kind === 'ok' || (kind === 'loopback' && desktop);
 }
@@ -117,6 +126,7 @@ export function validBaseUrl(s, { desktop = edition() === 'desktop' } = {}) {
   try {
     const u = new URL(String(s || '').trim());
     if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+    if (u.search || u.hash) return null;
     return allowedCustomHost(u.hostname, { desktop }) ? u.toString().replace(/\/$/, '') : null;
   } catch { return null; }
 }

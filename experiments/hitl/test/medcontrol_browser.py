@@ -56,6 +56,46 @@ def wait_for_checkpoint(page, count, filename, date='', lab='', partial=False):
     })
 
 
+def check_welcome(page, url, unknown, extra):
+    page.goto(url + '/welcome')
+    page.evaluate("localStorage.setItem('mc_welcome_step', '4')")
+    page.reload()
+    picker = page.locator('input[type=file][multiple]:enabled').first
+    requests = []
+    page.on('request', lambda request: requests.append(request.url) if '/labs/commit-pdf' in request.url else None)
+    button = page.get_by_role('button', name='Сверить с PDF', exact=True)
+    with page.expect_response(lambda r: '/labs/commit-pdf' in r.url) as first:
+        picker.set_input_files(unknown)
+    assert first.value.ok and first.value.json()['via'] == 'layout'
+    button.click()
+    frame = page.frame_locator('dialog[open] iframe')
+    frame.get_by_role('heading', name=unknown.name, exact=True).wait_for()
+    frame.locator('#draft .source-result').first.wait_for()
+    assert frame.locator('#draft .source-result').count() == 6
+    assert frame.locator('#draft').evaluate('() => !ReadableStream.prototype[Symbol.asyncIterator]')
+    frame.locator('#report-lab').fill('Review in progress')
+    page.get_by_role('button', name='К списку файлов').click()
+    wait_for_checkpoint(page, 1, unknown.name, lab='Review in progress')
+
+    # Revisit setup and select a duplicate plus a second PDF. Keep the active
+    # document and its checkpoint. No extra copy or automatic AI recognition.
+    page.goto(url + '/welcome')
+    picker.set_input_files([
+        {'name': 'duplicate.pdf', 'mimeType': 'application/pdf', 'buffer': unknown.read_bytes()},
+        {'name': 'second.pdf', 'mimeType': 'application/pdf', 'buffer': extra},
+    ])
+    page.get_by_text('В очереди на сверку', exact=True).nth(1).wait_for()
+    assert len(requests) == 3 and all(r.endswith('/labs/commit-pdf?review=layout') for r in requests)
+    page.reload()
+    button.click()
+    frame.get_by_role('heading', name=unknown.name, exact=True).wait_for()
+    assert frame.locator('#report-lab').input_value() == 'Review in progress'
+    page.get_by_role('button', name='К списку файлов').click()
+    assert page.get_by_role('button', name='Сверить с PDF', exact=True).count() == 2
+    assert page.get_by_text('second.pdf', exact=True).count() == 1
+    assert page.get_by_text('duplicate.pdf', exact=True).count() == 0
+
+
 def check(url, gateway):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=CHROME)
@@ -77,6 +117,15 @@ def check(url, gateway):
 import { makeFixture } from './experiments/hitl/test/fixture.mjs';
 process.stdout.write((await makeFixture({ datedHeaders: 'above', chartPage: 'plots' })).bytes);
 '''], cwd=ROOT)
+        # A separate queue for the wizard, sharing the same empty database.
+        wizard = browser.new_context(locale='ru-RU', viewport={'width': 390, 'height': 844})
+        # Simulate macOS 15 WKWebView. The main upload context still uses native async iteration.
+        wizard.add_init_script("delete ReadableStream.prototype[Symbol.asyncIterator]")
+        wizard.add_init_script("localStorage.setItem('dtc_token', " + json.dumps(token) + ")")
+        check_welcome(wizard.new_page(), url, unknown, extra)
+        wizard.close()
+        from ai_browser import check_ai
+        check_ai(browser, url, gateway, token, unknown)
         batch = [(unknown.name, unknown.read_bytes()), (known.name, known.read_bytes()),
                  ('duplicate.pdf', known.read_bytes()), ('next.pdf', extra)]
         picker.set_input_files([{'name': name, 'mimeType': 'application/pdf', 'buffer': content}
@@ -99,7 +148,16 @@ process.stdout.write((await makeFixture({ datedHeaders: 'above', chartPage: 'plo
         assert int(before[0]['obs_count']) == 3
         frame.get_by_role('button', name='Сохранить в МедКонтроль').click()
         assert not frame.locator('#report-date').evaluate('el => el.checkValidity()')
+        assert frame.locator('#report-date').get_attribute('placeholder') == 'ДД.ММ.ГГГГ'
+        assert 'Укажите дату' in frame.locator('#date-error').inner_text()
+        for invalid in ['09', '31.02.2026']:
+            frame.locator('#report-date').fill(invalid)
+            frame.locator('#export-draft').click()
+            assert 'Проверьте день' in frame.locator('#date-error').inner_text()
         assert len(documents()) == 1
+        frame.locator('#date-today').click()
+        assert frame.locator('#date-error').inner_text() == ''
+        assert frame.locator('#report-date').input_value() == page.evaluate("new Date().toLocaleDateString('ru-RU')")
         frame.locator('#report-date').fill('2026-03-05')
         frame.locator('#report-lab').fill('Example Lab')
         page.get_by_role('button', name='К списку файлов').click()
@@ -144,11 +202,14 @@ process.stdout.write((await makeFixture({ datedHeaders: 'above', chartPage: 'plo
         assert len(documents()) == 2
         frame.locator('#choices button').filter(has_text='09.12.2026').click()
         assert frame.locator('#draft .source-result').count() == 39
-        frame.locator('#report-date').fill('2026-03-06')
+        frame.locator('#report-date').fill('06.03.2026')
         with page.expect_response(lambda r: r.url.endswith('/labs/commit-layout')) as next_saved:
             frame.get_by_role('button', name='Сохранить в МедКонтроль').click()
         assert next_saved.value.ok, next_saved.value.status
         assert next_saved.value.json()['inserted'] == 39
+        next_doc = context.request.get(api + '/' + next_saved.value.json()['documentId'], headers=headers).json()['document']
+        assert next_doc['doc_date'] == '2026-03-06'
+        assert context.request.get(url + '/api/gateway/attachments/' + next_doc['sha256'], headers=headers).body() == extra
         page.locator('dialog[open]').wait_for(state='hidden')
         page.reload()
         picker = page.locator('input[type=file][multiple]:enabled').first
@@ -201,9 +262,9 @@ def run():
         services = []
         with open(Path(tmp) / 'servers.log', 'wb') as log:
             try:
-                gw = subprocess.Popen(['node', 'src/server.js'], cwd=ROOT / 'gateway', stdout=log, stderr=log,
+                gw = subprocess.Popen(['node', 'src/server.js'], cwd=ROOT / 'gateway', stdin=subprocess.PIPE, stdout=log, stderr=log,
                     env={**env, 'DTC_EDITION': 'desktop', 'DTC_DATA_DIR': tmp, 'GATEWAY_PORT': str(gw_port),
-                         'PGLITE_DIR': 'memory://', 'APP_URL': url})
+                         'DTC_EXIT_WITH_PARENT': '1', 'PGLITE_DIR': 'memory://', 'APP_URL': url})
                 services.append(gw)
                 wait_http(gateway + '/health', gw)
                 fe = subprocess.Popen(['node', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', str(fe_port)],
@@ -212,6 +273,8 @@ def run():
                 services.append(fe)
                 wait_http(url + '/login', fe)
                 check(url, gateway)
+                gw.stdin.close()
+                assert gw.wait(timeout=15) == 0, 'gateway did not confirm clean shutdown before update'
             finally:
                 for proc in reversed(services):
                     proc.terminate()

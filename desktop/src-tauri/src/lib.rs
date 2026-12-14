@@ -293,21 +293,49 @@ fn start(app: &AppHandle) -> Result<Url, String> {
     Url::parse(&app_url).map_err(|e| e.to_string())
 }
 
-/// Close each server's stdin (they exit on it), wait, then kill what is left. Interface first, gateway last.
+/// Signal both servers first and give them a shared deadline. A non-zero exit,
+/// unknown exit status or timeout is not a successful database checkpoint.
+fn shutdown_cleanly(children: &mut [Child], timeout: Duration) -> bool {
+    for child in children.iter_mut().rev() {
+        drop(child.stdin.take());
+    }
+    let deadline = Instant::now() + timeout;
+    let mut clean = !children.is_empty();
+    for child in children.iter_mut().rev() {
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    clean &= status.success();
+                    break;
+                }
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+                _ => return false,
+            }
+        }
+    }
+    clean
+}
+
+/// An update must never copy the database after killing its writer. Keep handles
+/// on failure so normal application exit can still finish waiting for the children.
+fn stop_for_update(app: &AppHandle) -> bool {
+    let servers = app.state::<Servers>();
+    let mut children = servers.0.lock().unwrap();
+    if children.len() != 2 || !shutdown_cleanly(&mut children, STOP_TIMEOUT) {
+        return false;
+    }
+    children.clear();
+    true
+}
+
 fn stop(app: &AppHandle) {
     let mut children = std::mem::take(&mut *app.state::<Servers>().0.lock().unwrap());
-    children.reverse();
-    for c in children.iter_mut() {
-        drop(c.stdin.take());
-    }
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    for c in children.iter_mut() {
-        while matches!(c.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(100));
-        }
-        if matches!(c.try_wait(), Ok(None)) {
-            let _ = c.kill();
-            let _ = c.wait();
+    if !shutdown_cleanly(&mut children, STOP_TIMEOUT) {
+        for child in children.iter_mut().rev() {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 }
@@ -407,8 +435,31 @@ fn main_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
+    let updates = Submenu::with_items(app, tr("Обновления", "Updates"), true, &[
+        &MenuItem::with_id(app, "update_check", tr("Проверить обновления…", "Check for Updates…"), true, None::<&str>)?,
+        &CheckMenuItem::with_id(app, "update_on_start", tr("Проверять обновления при запуске", "Check for Updates at Startup"), true, update::check_on_start(app), None::<&str>)?,
+    ])?;
+    Menu::with_items(app, &[&updates])
+}
+
+pub(crate) fn sync_update_menu(app: &AppHandle) {
+    // Menu::get only searches the current level. The toggle is inside a submenu.
+    if let Some(menu) = app.menu() {
+        for item in menu.items().unwrap_or_default() {
+            if let Some(toggle) = item.as_submenu().and_then(|sub| sub.get("update_on_start")) {
+                if let Some(check) = toggle.as_check_menuitem() {
+                    let _ = check.set_checked(update::check_on_start(app));
+                }
+                break;
+            }
+        }
+    }
+}
+
 /// The macOS menu bar in the language of the system: the app, editing (copy and paste work through it), view, window, help.
-/// Windows gets no menu bar: the shortcuts for editing work in the WebView itself.
 #[cfg(target_os = "macos")]
 fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem as P, Submenu};
@@ -467,13 +518,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             thread::spawn(move || update::check(&handle, update::Trigger::Menu));
         }
         "update_on_start" => {
-            // the menu item has already flipped its tick; store what it shows now
-            let on = app
-                .menu()
-                .and_then(|m| m.get("update_on_start"))
-                .and_then(|i| i.as_check_menuitem().and_then(|c| c.is_checked().ok()))
-                .unwrap_or(!update::check_on_start(app));
-            update::set_check_on_start(app, on);
+            update::set_check_on_start(app, !update::check_on_start(app));
         }
         "data_dir" => {
             if let Ok(dir) = data_dir(app) {
@@ -499,7 +544,10 @@ pub fn run() {
         .manage(Servers::default())
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(app_menu).invoke_handler(tauri::generate_handler![touch_session]);
+    let builder = builder.invoke_handler(tauri::generate_handler![touch_session]);
+
+    #[cfg(any(target_os = "macos", windows))]
+    let builder = builder.menu(app_menu);
 
     let app = builder
         .setup(|app| {
@@ -534,6 +582,30 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_requires_a_clean_shutdown() {
+        // Re-use the test binary as a portable child process, including on Windows.
+        if let Ok(mode) = std::env::var("MC_TEST_SHUTDOWN_CHILD") {
+            if mode == "fail" { std::process::exit(1); }
+            if mode == "slow" { thread::sleep(Duration::from_secs(30)); }
+            return;
+        }
+        let spawn = |mode: &str| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::update_requires_a_clean_shutdown"])
+                .env("MC_TEST_SHUTDOWN_CHILD", mode)
+                .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap()
+        };
+        let wait = Duration::from_secs(10);
+        assert!(shutdown_cleanly(&mut [spawn("ok"), spawn("ok")], wait));
+        assert!(!shutdown_cleanly(&mut [spawn("fail"), spawn("ok")], wait));
+        let mut slow = [spawn("slow")];
+        assert!(!shutdown_cleanly(&mut slow, Duration::ZERO));
+        assert!(slow[0].try_wait().unwrap().is_none());
+        slow[0].kill().unwrap();
+        slow[0].wait().unwrap();
+    }
 
     #[test]
     fn mcp_port_survives_restart_and_reports_conflicts() {

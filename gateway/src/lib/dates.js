@@ -59,3 +59,13 @@ export function dayRange(from, to) {
 
 /** A calendar day for an Excel cell: Excel keeps no time zone, so the day must be midnight UTC, whatever TZ the server has. */
 export const excelDay = (day) => new Date(`${day}T00:00:00Z`);
+
+/** Missing endpoints get the report defaults. Invalid input must never broaden an export. */
+export function reportRange(query, today, days) {
+  const valid = day => typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day)
+    && !day.startsWith('0000') && Number.isFinite(Date.parse(day)) && addDays(day, 0) === day;
+  const to = query.to ?? today;
+  if (!valid(to) || to > today) return null;
+  const from = query.from ?? addDays(to, -days);
+  return valid(from) && from <= to ? { from, to } : null;
+}

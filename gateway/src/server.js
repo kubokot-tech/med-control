@@ -72,7 +72,7 @@ await app.register(cors, { origin: (origin, cb) => cb(null, !origin || ORIGINS.i
 await app.register(jwt, { secret: JWT_SECRET });
 // Swagger UI only in development: the app may be published to the internet.
 if (process.env.ENABLE_DOCS === '1') {
-  await app.register(swagger, { openapi: { info: { title: 'MedControl Gateway', version: '0.4.5' } } });
+  await app.register(swagger, { openapi: { info: { title: 'MedControl Gateway', version: '0.4.6' } } });
   await app.register(swaggerUI, { routePrefix: '/docs' });
 }
 await app.register(multipart, {
@@ -102,6 +102,9 @@ if (ENV_PASSWORD_WARNING) app.log.warn(ENV_PASSWORD_WARNING);
 // the viewer no longer asks for it (edge adds it), so it can and should be long and random
 if (process.env.ORTHANC_PASSWORD && process.env.ORTHANC_PASSWORD.length < 16) app.log.warn('ORTHANC_PASSWORD is shorter than 16 characters: set a random one, e.g. openssl rand -hex 24 (see docs/OPERATIONS.md)');
 await sweepPending(7, app.log);
+// Long-running servers may receive originals in Telegram without anyone opening the inbox.
+const pendingSweep = setInterval(() => void sweepPending(7, app.log), 3600000).unref();
+app.addHook('onClose', async () => { clearInterval(pendingSweep); });
 
 app.decorate('authenticate', authenticate);
 
@@ -171,7 +174,11 @@ const shutdown = (why) => {
   stopping = true;
   app.log.info({ sig: why }, 'shutting down');
   stopBot?.();
-  app.close().then(() => pool.end()).finally(() => process.exit(0));
+  // The desktop updater requires a successful exit before it copies the database.
+  app.close().then(() => pool.end()).then(() => process.exit(0), () => {
+    app.log.error('could not finish closing the gateway and database');
+    process.exit(1);
+  });
 };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(sig));
 // The desktop app holds our stdin and closes it to stop us (Windows has no SIGTERM); a crashed app closes it too.

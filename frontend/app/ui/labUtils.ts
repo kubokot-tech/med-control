@@ -55,6 +55,19 @@ export function deviceMark(): string | undefined {
   try { return localStorage.getItem('dtc_device') || undefined; } catch { return undefined; }
 }
 
+// Only fixed lab routes survive sign-in. Never redirect to a supplied URL.
+export function labLink(login = false): string {
+  const { pathname, search } = window.location;
+  const destination = login ? '/login' : '/';
+  if (pathname !== (login ? '/labs/upload' : '/login')) return destination;
+  const params = new URLSearchParams(search);
+  const telegram = params.get('telegram') || '';
+  const pending = params.get('pending') || '';
+  const query = /^[a-f0-9]{24}$/.test(telegram) ? '?telegram=' + telegram
+    : /^[a-f0-9]{64}$/.test(pending) ? '?pending=' + pending : '';
+  return query ? (login ? '/login' : '/labs/upload') + query : destination;
+}
+
 export async function apiFetch(path: string, opts?: RequestInit): Promise<Response> {
   const token = getToken();
   const headers: Record<string, string> = { ...(opts?.headers as Record<string, string> || {}) };
@@ -63,7 +76,7 @@ export async function apiFetch(path: string, opts?: RequestInit): Promise<Respon
   if (res.status === 401 && typeof window !== 'undefined' && window.location.pathname !== '/login') {
     // Token expired or invalid: drop it and go to the login page.
     clearToken();
-    window.location.href = '/login';
+    window.location.href = labLink(true);
   }
   return res;
 }

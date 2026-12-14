@@ -1,6 +1,6 @@
 /**
- * Telegram inbox: long-polls getUpdates and files every PDF sent from the
- * configured chat into MedControl through the same pipeline as the web upload.
+ * Telegram inbox: long-poll getUpdates, import known PDFs and offer review for
+ * unknown formats. Only a separate, one-time confirmation can start AI recognition.
  * Only TELEGRAM_CHAT_ID is served; anything else is ignored and logged.
  */
 import { createHash } from 'node:crypto';
@@ -12,12 +12,16 @@ import { parseSymptomsText } from './symptomsText.js';
 import { saveSymptoms, summarize } from './symptoms.js';
 import { updateAppointment } from './appointments.js';
 import { getSetting, setSetting } from './settings.js';
-import { commitLabsPdf, commitParsed, loadPending, dropPending, resolvePending } from './labsCommit.js';
+import { aiDraft, commitLabsPdf, commitParsed, loadPending, dropPending, resolvePending } from './labsCommit.js';
+import { labAiPreview } from './labsAiParse.js';
+import { aiTarget, stageTelegramPdf, withTelegramPdf, originalPdf, dropTelegramPdf,
+  requestConfirmation, clearConfirmation, consumeConfirmation } from './telegramLabs.js';
 import { esc, commitSummary } from './telegramText.js';
 import { telegramFetch } from './egress.js';
 import { isDoseDay, describeSchedule } from './schedule.js';
 import { doseUnit } from './eventText.js';
 import { t } from './i18n.js';
+import { rangeFlag } from '../../../shared/labBounds.js';
 import { bodyUnits } from '../../../shared/units.js';
 
 const MAX_FILE = 20 * 1024 * 1024; // Bot API download limit
@@ -110,12 +114,107 @@ export function createTelegramBot({ userId, log = console, fetchImpl = telegramF
     if (items.length > 1) lines.push(say('status.hint'));
     return lines.join('\n');
   }
+  function reviewButton(id, say) {
+    const text = say('pdf.openReview');
+    // Telegram clients cannot open a desktop app's loopback URL on a phone.
+    return /^https:\/\//i.test(appUrl)
+      ? { text, url: appUrl + '/labs/upload?telegram=' + id }
+      : { text, data: 'labs:local:' + id };
+  }
+
+  async function offerReview(entry, say, notice = '') {
+    const rows = [[reviewButton(entry.id, say)]];
+    if (entry.sender && aiTarget()) rows.push([{ text: say('pdf.useAi'), data: 'labs:ai:' + entry.id }]);
+    rows.push([{ text: say('pdf.discard'), data: 'labs:discard:' + entry.id }]);
+    const text = say('pdf.unrecognized', { file: esc(entry.filename) });
+    await tg.send(notice ? notice + '\n\n' + text : text, undefined, keyboard(rows));
+  }
+
+  async function sendDraft(r, say) {
+    const d = r.draft;
+    const flagged = d.observations.map(o => ({ ...o, dir: rangeFlag(o.result_num, o.ref_low, o.ref_high, o.result_text) }))
+      .filter(o => o.dir === 'high' || o.dir === 'low');
+    const lines = [say('pdf.aiRead', { model: esc(d.model || '') }),
+      say('pdf.aiSummary', { lab: esc(d.lab_name || say('pdf.labUnknown')), date: esc(d.doc_date || say('pdf.dateUnknown')), n: d.observations.length, flagged: flagged.length })];
+    for (const o of flagged.slice(0, 6)) lines.push(`${o.dir === 'high' ? '↑' : '↓'} ${esc(o.test_name_raw)} ${esc(o.result_text ?? o.result_num)} ${esc(o.unit_raw || '')}`);
+    if (d.warnings?.length) lines.push(say('pdf.doubts', { text: esc(d.warnings.join('; ').slice(0, 300)) }));
+    lines.push(say('pdf.review', { url: `${appUrl}/labs/upload?pending=${r.sha256}` }));
+    await tg.send(lines.join('\n'), undefined, keyboard([[{ text: say('pdf.saveAsIs'), data: `labs:save:${r.sha256.slice(0, 16)}` }, { text: say('pdf.cancel'), data: `labs:drop:${r.sha256.slice(0, 16)}` }]]));
+    log.info({ sha256: r.sha256, rows: d.observations.length }, 'telegram bot: ai draft sent for review');
+  }
+
+  async function labChoice(cq, match, language) {
+    const [, action, id, nonce] = match;
+    const say = (key, args) => t(language, `bot.${key}`, args);
+    const answer = key => tg.answer(cq.id, say(key)).catch(() => {});
+    const handled = await withTelegramPdf(userId, id, async entry => {
+      if (!current()) return false;
+      if (entry.sender && String(cq.from?.id) !== entry.sender) return false;
+      if (!entry.sender && action !== 'local' && action !== 'discard') return false;
+      if (action === 'discard') {
+        await dropTelegramPdf(id);
+        await answer('callback.canceled');
+        await tg.edit(chatId, cq.message.message_id, say('pdf.removed'));
+        return true;
+      }
+      if (action === 'local') {
+        clearConfirmation(entry);
+        await answer('pdf.openLocal');
+        await tg.send(say('pdf.openLocal'));
+        return true;
+      }
+      if (action === 'ai') {
+        const target = aiTarget();
+        if (!target) { await answer('pdf.aiChanged'); return true; }
+        const code = requestConfirmation(entry, target);
+        await answer('pdf.checkConsent');
+        const text = say('pdf.askConsent', { file: esc(entry.filename), recipient: esc(target.recipient), model: esc(target.model) });
+        await tg.send(text, undefined, keyboard([
+          [{ text: say('pdf.sendText'), data: `labs:send:${id}:${code}` }],
+          [{ text: say('pdf.noSend'), data: `labs:decline:${id}:${code}` }],
+        ]));
+        return true;
+      }
+      const approval = consumeConfirmation(entry, nonce);
+      if (!approval) return false;
+      if (action === 'decline') {
+        await answer('pdf.notSent');
+        await tg.edit(chatId, cq.message.message_id, say('pdf.notSent'));
+        return true;
+      }
+      const valid = () => current() && Date.now() < Math.min(entry.expires, approval.expires) && aiTarget()?.fingerprint === approval.target;
+      if (!valid()) { await answer('pdf.aiChanged'); return true; }
+      const buf = await originalPdf(userId, entry);
+      if (!buf || !current()) return false;
+      await answer('pdf.preparing');
+      let result;
+      try {
+        const preview = await labAiPreview({ buf, language });
+        if (!valid() || preview.sha256 !== entry.sha256) { await tg.send(say('pdf.aiChanged')); return true; }
+        result = await aiDraft({ buf, language, filename: entry.filename, preview: { ...preview, confirmed: true } });
+      } catch (e) {
+        log.warn({ code: e.code }, 'telegram bot: confirmed recognition failed');
+        const why = ['lab_ai_no_text', 'lab_ai_too_long'].includes(e.code) ? 'pdf.cannotRead' : 'pdf.aiFailed';
+        await offerReview(entry, say, say(why));
+        return true;
+      }
+      await dropTelegramPdf(id);
+      await tg.edit(chatId, cq.message.message_id, say('pdf.processed')).catch(() => {});
+      await sendDraft(result, say);
+      return true;
+    });
+    if (!handled) await answer('pdf.expired');
+  }
+
   async function handleCallback(cq) {
     const chat = String(cq.message?.chat?.id);
     const f = await userFormat(userId);
     const say = (key, args) => t(f.language, `bot.callback.${key}`, args);
     if (!current()) return;
     if (chat !== String(chatId)) { await tg.answer(cq.id, say('notYourChat')); return; }
+    const choice = /^labs:(ai|local|discard):([a-f0-9]{24})$/.exec(cq.data || '')
+      || /^labs:(send|decline):([a-f0-9]{24}):([a-f0-9]{16})$/.exec(cq.data || '');
+    if (choice) return labChoice(cq, choice, f.language);
     const lm0 = /^labs:(save|drop):([a-f0-9]{16,64})$/.exec(cq.data || '');
     const lm = lm0 ? [lm0[0], lm0[1], await resolvePending(lm0[2])] : null;
     if (lm0 && !lm[2]) { await tg.answer(cq.id, say('draftDone')); return; }
@@ -127,14 +226,14 @@ export function createTelegramBot({ userId, log = console, fetchImpl = telegramF
         if (lm[1] === 'drop') {
           await dropPending(lm[2]);
           await tg.answer(cq.id, say('canceled'));
-          await tg.edit(chat, cq.message.message_id, `${cq.message.text}\n\n${say('canceledNote')}`);
+          await tg.edit(chat, cq.message.message_id, `${esc(cq.message.text)}\n\n${say('canceledNote')}`);
           return;
         }
         const d = pending.draft;
         const r = await commitParsed({ userId, buf: pending.buf, filename: d.filename, parsed: { sha256: d.sha256, source: 'ai_pdf_v1', lab_name: d.lab_name, doc_date: d.doc_date, observations: d.observations } });
         await dropPending(lm[2]);
         await tg.answer(cq.id, say('saved'));
-        await tg.edit(chat, cq.message.message_id, `${cq.message.text}\n\n${commitSummary(r, appUrl, f)}`);
+        await tg.edit(chat, cq.message.message_id, `${esc(cq.message.text)}\n\n${commitSummary(r, appUrl, f)}`);
         log.info({ sha256: r.sha256, inserted: r.inserted }, 'telegram bot: ai draft committed');
       } catch (e) {
         log.warn({ err: e.message }, 'telegram bot: ai draft failed');
@@ -180,17 +279,12 @@ export function createTelegramBot({ userId, log = console, fetchImpl = telegramF
       try {
         const buf = await download(doc.file_id);
         if (!current()) return;
-        const r = await commitLabsPdf({ userId, buf, filename: doc.file_name || 'telegram.pdf' });
+        const r = await commitLabsPdf({ userId, buf, filename: doc.file_name || 'telegram.pdf', layoutReview: true });
+        if (!current()) return;
         if (r.needsReview) {
-          const d = r.draft;
-          const flagged = d.observations.filter((o) => o.result_num != null && ((o.ref_high != null && o.result_num > o.ref_high) || (o.ref_low != null && o.result_num < o.ref_low)));
-          const lines = [say('pdf.aiRead', { model: esc(d.model || '') }),
-            say('pdf.aiSummary', { lab: esc(d.lab_name || say('pdf.labUnknown')), date: esc(d.doc_date || say('pdf.dateUnknown')), n: d.observations.length, flagged: flagged.length })];
-          for (const o of flagged.slice(0, 6)) lines.push(`${o.ref_high != null && o.result_num > o.ref_high ? '↑' : '↓'} ${esc(o.test_name_raw)} ${esc(o.result_text ?? o.result_num)} ${esc(o.unit_raw || '')}`);
-          if (d.warnings?.length) lines.push(say('pdf.doubts', { text: esc(d.warnings.join('; ')).slice(0, 300) }));
-          lines.push(say('pdf.review', { url: `${appUrl}/labs/upload?pending=${r.sha256}` }));
-          await tg.send(lines.join('\n'), undefined, keyboard([[{ text: say('pdf.saveAsIs'), data: `labs:save:${r.sha256.slice(0, 16)}` }, { text: say('pdf.cancel'), data: `labs:drop:${r.sha256.slice(0, 16)}` }]]));
-          log.info({ sha256: r.sha256, rows: d.observations.length }, 'telegram bot: ai draft sent for review');
+          const ticket = await stageTelegramPdf(userId, String(msg.from?.id ?? (msg.chat.type === 'private' ? chat : '')), buf, doc.file_name || 'telegram.pdf', r.sha256);
+          if (!current()) { await dropTelegramPdf(ticket.id); return; }
+          await offerReview(ticket, say);
           return;
         }
         log.info({ sha256: r.sha256, inserted: r.inserted, already: r.already }, 'telegram bot: pdf filed');
@@ -260,7 +354,7 @@ export function createTelegramBot({ userId, log = console, fetchImpl = telegramF
           if (!job) continue;
           jobs.add(job);
           const tracked = job.finally(() => jobs.delete(job));
-          if (u.message?.document) tracked.catch((e) => log.warn({ err: e.message }, 'telegram bot: document failed'));
+          if (u.message?.document || u.callback_query?.data?.startsWith('labs:send:')) tracked.catch((e) => log.warn({ err: e.message }, 'telegram bot: document failed'));
           else await tracked;
         }
         backoff = 10_000;

@@ -10,7 +10,7 @@ import { labFindings, raiseAlerts } from './alerts.js';
 import { flag } from './labsQuery.js';
 import { toCanonical, formatValueText, cleanUnit, comparatorOf } from './units.js';
 import crypto from 'node:crypto';
-import { parseLabsWithAi } from './labsAiParse.js';
+import { labAiPreview, parseLabsWithAi } from './labsAiParse.js';
 import { parseLabsPdf, pdfEngine } from './pdfEngine.js';
 import { llmConfig } from './llm.js';
 import { addEvent } from './feed.js';
@@ -28,6 +28,8 @@ import { t } from './i18n.js';
 export function commitPdfFailure(e) {
   const message = 'Модель не смогла разобрать документ';
   switch (e?.code) {
+    case 'lab_ai_no_text': case 'lab_ai_too_long': case 'lab_layout_file_mismatch': case 'ai_consent_needed': case 'invalid_body':
+      return { status: 422, body: { error: e.code } };
     case 'not_pdf': return { status: 415, body: { error: 'not_pdf', message: 'Файл не похож на PDF' } };
     case 'ingestion_failed': return { status: 502, body: { error: 'ingestion_failed', message: 'Формат лаборатории не распознан встроенными парсерами, а ключ ИИ не задан: добавьте его в Настройках → «Помощник ИИ»' } };
     case 'ai_empty': return { status: 422, body: { error: 'ai_empty', message: 'Модель не нашла в документе результатов анализов', warnings: e.warnings } };
@@ -120,10 +122,7 @@ export async function dropPending(sha256) {
   for (const ext of ['pdf', 'json']) await fileStore.remove(fileStore.refOf(PENDING_AREA, `${sha256}.${ext}`)).catch(() => {});
 }
 
-/**
- * Parse with the fixed parsers; when they do not recognise the document and the model is
- * configured, parse with the model and return a draft for review instead of committing.
- */
+/** Built-in parsers only. Unknown formats must never imply consent to use a model. */
 export async function parseAny({ userId, buf, filename, layoutReview = false }) {
   if (!buf || buf.subarray(0, 5).toString('latin1') !== '%PDF-') { const e = new Error('not a PDF'); e.code = 'not_pdf'; throw e; }
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
@@ -132,18 +131,35 @@ export async function parseAny({ userId, buf, filename, layoutReview = false }) 
   try {
     return { parsed: await parseWithIngestion(buf, filename), via: pdfEngine() === 'js' ? 'js' : 'ingestion' };
   } catch (e) {
-    if (e.code !== 'ingestion_failed') throw e;
-    if (layoutReview) return { needsReview: true, via: 'layout', sha256, aiAvailable: llmConfig().enabled };
-    if (!llmConfig().enabled) throw e;
-    const draft = await parseLabsWithAi({ buf, filename, language: await userLanguage(userId) });
-    if (draft.doc_date && !/^\d{4}-\d{2}-\d{2}$/.test(draft.doc_date)) draft.doc_date = null;
-    if (!draft.observations.length) { const err = new Error('ai found no results'); err.code = 'ai_empty'; err.warnings = draft.warnings; throw err; }
-    await savePending(buf, { ...draft, filename });
-    return { needsReview: true, via: 'ai', sha256: draft.sha256, draft: { lab_name: draft.lab_name, doc_date: draft.doc_date, observations: draft.observations, warnings: draft.warnings, model: draft.model } };
+    if (e.code === 'ingestion_failed' && layoutReview) return { needsReview: true, via: 'layout', sha256, aiAvailable: llmConfig().enabled };
+    throw e;
   }
 }
 
-/** Fixed-parser path used by the API and the bot; falls back to an AI draft (see parseAny). */
+export async function aiDraft({ buf, filename, preview, language }) {
+  if (preview?.confirmed !== true || typeof preview.text !== 'string') throw invalid('invalid_body');
+  const draft = await parseLabsWithAi({ buf, preview, language });
+  if (draft.doc_date && !/^\d{4}-\d{2}-\d{2}$/.test(draft.doc_date)) draft.doc_date = null;
+  if (!draft.observations.length) { const err = new Error('ai found no results'); err.code = 'ai_empty'; err.warnings = draft.warnings; throw err; }
+  await savePending(buf, { ...draft, filename });
+  return { needsReview: true, via: 'ai', sha256: draft.sha256, draft: { lab_name: draft.lab_name, doc_date: draft.doc_date, observations: draft.observations, warnings: draft.warnings, model: draft.model } };
+}
+
+// Browser and iPad uploads default to local review, even with a configured API key.
+// Only the explicit second submission includes the reviewed text. A stale UI cannot
+// silently send the PDF or route it to a different provider.
+export async function reviewLabUpload({ userId, buf, filename, review, approval }) {
+  if (buf?.subarray(0, 5).toString('latin1') !== '%PDF-') throw invalid('not_pdf');
+  if (review === 'ai-preview') return labAiPreview({ buf, language: await userLanguage(userId) });
+  if (review === 'ai-text') {
+    let preview;
+    try { preview = JSON.parse(approval); } catch { throw invalid('invalid_body'); }
+    return aiDraft({ buf, filename, preview, language: await userLanguage(userId) });
+  }
+  return commitLabsPdf({ userId, buf, filename, layoutReview: true });
+}
+
+/** Fixed-parser path used by the API and the bot. No model calls. */
 export async function commitLabsPdf({ userId, buf, filename, layoutReview = false }) {
   const r = await parseAny({ userId, buf, filename, layoutReview });
   if (r.already) return { sha256: r.sha256, inserted: 0, already: true, documentId: r.documentId, labName: r.labName, docDate: r.docDate, flagged: [], alertsRaised: 0 };

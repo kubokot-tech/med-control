@@ -21,9 +21,10 @@ test('server edition has everything; desktop switches server-only features off w
     assert.equal(platform(), 'ipad');
     assert.equal(editionInfo().edition, 'desktop');
     assert.equal(available('telegram'), false);
+    assert.equal(available('mcp'), false);
     assert.equal(available('appleHealth'), false);
     assert.throws(() => requireFeature('telegram'), (e) => e.code === 'server_only');
-    assert.deepEqual(editionInfo().unavailable, ['appleHealth', 'dicom', 'backups', 'passkeys', 'egress', 'telegram']);
+    assert.deepEqual(editionInfo().unavailable, ['appleHealth', 'dicom', 'backups', 'passkeys', 'egress', 'telegram', 'mcp']);
     process.env.DTC_EDITION = ' iPad ';
     assert.equal(platform(), 'ipad', 'the value is trimmed and lowercased');
     assert.equal(edition(), 'desktop');

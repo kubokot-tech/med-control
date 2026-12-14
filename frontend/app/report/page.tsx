@@ -5,7 +5,7 @@ import { useTranslations } from 'use-intl';
 import Icon from '../ui/icons';
 import Link from 'next/link';
 import { apiFetch, saveBlob } from '../ui/labUtils';
-import { todayKey } from '../ui/api';
+import { todayKey, errorRu } from '../ui/api';
 import { activeLanguage } from '../i18n/messages';
 
 function addMonths(key: string, n: number) {
@@ -20,6 +20,7 @@ export default function ReportPage() {
   const [preset, setPreset] = useState<'3m' | '6m' | '12m' | 'custom'>('3m');
   const [from, setFrom] = useState(addMonths(today, -3));
   const [to, setTo] = useState(today);
+  const invalidPeriod = !from || !to || from > to || to > today;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [withQuestions, setWithQuestions] = useState(true);
@@ -59,7 +60,7 @@ export default function ReportPage() {
     setDBusy(true); setErr(null); setDMsg(null);
     try {
       const r = await apiFetch(dossierUrl());
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(errorRu(await r.json().catch(() => ({}))));
       const blob = await r.blob();
       saveBlob(blob, `${activeLanguage() === 'ru' ? 'dtc' : 'medcontrol'}-dossier-${to}.md`);
       setDMsg(t('dossier.downloaded', { size: Math.round(blob.size / 1024) }));
@@ -69,7 +70,7 @@ export default function ReportPage() {
     setDBusy(true); setErr(null); setDMsg(null);
     try {
       const r = await apiFetch(dossierUrl());
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(errorRu(await r.json().catch(() => ({}))));
       const text = await r.text();
       await navigator.clipboard.writeText(text);
       setDMsg(t('dossier.copied', { n: Math.round(text.length / 1000) }));
@@ -86,7 +87,7 @@ export default function ReportPage() {
     setBusy(true); setErr(null);
     try {
       const r = await apiFetch(`/api/gateway/report/doctor.pdf?${reportQuery()}`);
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(errorRu(await r.json().catch(() => ({}))));
       const named = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
       saveBlob(await r.blob(), named ? decodeURIComponent(named[1]) : `MedControl-${from}-${to}.pdf`);
     } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
@@ -111,6 +112,8 @@ export default function ReportPage() {
           <label className="field" style={{ flex: 1 }}><span>{t('from')}</span><input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); setPreset('custom'); }} /></label>
           <label className="field" style={{ flex: 1 }}><span>{t('to')}</span><input type="date" value={to} max={today} onChange={(e) => { setTo(e.target.value); setPreset('custom'); }} /></label>
         </div>
+        {invalidPeriod && <div role="alert" className="msg msg--error">{errorRu({ error: 'report_period_invalid' })}</div>}
+        <p className="muted">{t('periodHint')}</p>
         <div className="sym-field">
           <div className="sym-field__label">{t('audience')}</div>
           <div className="seg">
@@ -134,7 +137,7 @@ export default function ReportPage() {
           </label>
         ))}
         {noPatient && <div className="msg msg--warning" style={{ lineHeight: 1.5 }}>{t.rich('noPatient', { link: (c) => <Link href="/settings/anamnesis">{c}</Link> })}</div>}
-        <button type="button" className="btn btn--primary btn--lg btn--block" onClick={download} disabled={busy || (!withQuestions && !SECTION_KEYS.some((key) => sections[key]))}><Icon name="download" />{busy ? t('building') : t('downloadPdf')}</button>
+        <button type="button" className="btn btn--primary btn--lg btn--block" onClick={download} disabled={busy || invalidPeriod || (!withQuestions && !SECTION_KEYS.some((key) => sections[key]))}><Icon name="download" />{busy ? t('building') : t('downloadPdf')}</button>
         <div className="muted" style={{ fontSize: 14 }}>{t('footnote')}</div>
       </div>
 
@@ -147,8 +150,8 @@ export default function ReportPage() {
         <label className="list-row" style={{ cursor: 'pointer' }}><span>{t('dossier.ai')}<br /><span className="muted" style={{ fontSize: 13 }}>{t('dossier.aiHint')}</span></span><input type="checkbox" checked={dAi} onChange={(e) => setDAi(e.target.checked)} /></label>
         {dMsg && <div className="msg msg--ok">{dMsg}</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn--primary" onClick={dossierDownload} disabled={dBusy}><Icon name="download" />{dBusy ? t('building') : t('dossier.download')}</button>
-          <button type="button" className="btn btn--secondary" onClick={dossierCopy} disabled={dBusy}>{t('dossier.copy')}</button>
+          <button type="button" className="btn btn--primary" onClick={dossierDownload} disabled={dBusy || invalidPeriod}><Icon name="download" />{dBusy ? t('building') : t('dossier.download')}</button>
+          <button type="button" className="btn btn--secondary" onClick={dossierCopy} disabled={dBusy || invalidPeriod}>{t('dossier.copy')}</button>
         </div>
       </div>
     </div>

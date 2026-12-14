@@ -5,7 +5,7 @@ import { useTranslations } from 'use-intl';
 import BottomSheet from './BottomSheet';
 import Icon from './icons';
 import { apiFetch } from './labUtils';
-import { guessDate, guessModality, looksLikeImaging, titleFrom } from './docGuess';
+import { guessDate, guessModality, titleFrom } from './docGuess';
 import { todayKey } from './api';
 import { errorRu } from './api';
 import { useMedLabels } from './medLabels';
@@ -32,8 +32,8 @@ export default function BatchUploadSheet({ files, defaultKind = 'document', onCl
   useEffect(() => {
     if (!files) { setRows([]); setResults(null); setErr(null); return; }
     setRows(files.map((f) => {
-      const imaging = defaultKind === 'imaging' || looksLikeImaging(f.name);
-      return { file: f, date: guessDate(f.name) || today(), kind: imaging ? 'imaging' : defaultKind, title: titleFrom(f.name), modality: guessModality(f.name) || MODALITY_CT };
+      const modality = guessModality(f.name);
+      return { file: f, date: guessDate(f.name, today()) ?? '', kind: modality ? 'imaging' : defaultKind, title: titleFrom(f.name), modality: modality || MODALITY_CT };
     }));
     setResults(null); setErr(null);
   }, [files, defaultKind]);
@@ -62,7 +62,7 @@ export default function BatchUploadSheet({ files, defaultKind = 'document', onCl
     <BottomSheet open={files !== null} onClose={onClose} title={t('batchUpload.title')}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {!results && <div className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{t('batchUpload.desc')}</div>}
-        {err && <div className="msg msg--error">{err}</div>}
+        {err && <div role="alert" className="msg msg--error">{err}</div>}
         {results && (
           <div className="msg msg--ok">{t('batchUpload.created', { ok: okCount, total: results.length })}{results.some((r) => !r.ok) && <> {t('batchUpload.failed', { files: results.filter((r) => !r.ok).map((r) => r.filename).join(', ') })}</>}</div>
         )}
@@ -74,7 +74,7 @@ export default function BatchUploadSheet({ files, defaultKind = 'document', onCl
               <button type="button" className="ms-file__x" aria-label={t('batchUpload.removeFile')} onClick={() => drop(i)}><Icon name="close" size={16} /></button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <label className="field"><span>{t('batchUpload.date')}</span><input type="date" value={r.date} onChange={(e) => patch(i, { date: e.target.value })} /></label>
+              <label className="field"><span>{t('batchUpload.date')}</span><input type="date" required aria-invalid={!r.date} value={r.date} onChange={(e) => patch(i, { date: e.target.value })} /></label>
               <label className="field"><span>{t('batchUpload.kind')}</span>
                 <select value={r.kind} onChange={(e) => patch(i, { kind: e.target.value })}>{KINDS.map((k) => <option key={k} value={k}>{t(`batchUpload.kinds.${k}`)}</option>)}</select>
               </label>

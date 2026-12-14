@@ -5,6 +5,7 @@
  * Provider comes from the settings or LLM_PROVIDER, otherwise the first service with a key (llmProviders.AUTO_ORDER).
  * Model comes from the settings or LLM_MODEL, otherwise the service's default.
  */
+import { maskAiText } from './aiPrivacy.js';
 import { imagingReport, imagingSystem, MODEL as ANTHROPIC_MODEL } from './claude.js';
 import { egressFetch, egressProxy } from './egress.js';
 import { sberFetch } from './sberTls.js';
@@ -16,19 +17,27 @@ import { needsPageOcr } from './ocr.js';
 import { t as tr } from './i18n.js';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { PROVIDERS, PROVIDER_IDS, AUTO_ORDER, fillModel, validBaseUrl } from './llmProviders.js';
+import { PROVIDERS, PROVIDER_IDS, AUTO_ORDER, STORE_AI, allowedModel, fillModel, validBaseUrl } from './llmProviders.js';
 import { invalid } from './errors.js';
 
 const OPENROUTER_URL = PROVIDERS.openrouter.baseUrl;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
+// Permission belongs to this installation and recipient. Never include a key in the stored value.
+// The _hash suffix also excludes it from portable exports.
+export const AI_CONSENT = 'llm_consent_hash';
+export function consentFor(provider, baseUrl) {
+  return createHash('sha256').update(JSON.stringify(['v1', provider, provider === 'custom' ? baseUrl : null])).digest('hex');
+}
+
 /** Settings from the UI (app_settings) override .env; .env overrides the service's defaults. */
 export function llmConfig() {
   const keys = Object.fromEntries(PROVIDER_IDS.map((id) => [id, Boolean(secret(PROVIDERS[id].secret))]));
   const customUrl = validBaseUrl(getSetting('llm_base_url') || process.env.LLM_BASE_URL || '');
-  const folder = (getSetting('llm_yandex_folder') || process.env.YANDEX_FOLDER_ID || '').trim();
+  const folder = STORE_AI ? '' : (getSetting('llm_yandex_folder') || process.env.YANDEX_FOLDER_ID || '').trim();
   let provider = (getSetting('llm_provider') || process.env.LLM_PROVIDER || '').toLowerCase();
   if (!provider || provider === 'auto') provider = AUTO_ORDER.find((id) => keys[id]) || (customUrl ? 'custom' : 'none');
+  if (!PROVIDER_IDS.includes(provider)) provider = 'none';
   const p = PROVIDERS[provider] || null;
   const dflt = (tier) => (provider === 'anthropic' && tier === 'main' ? ANTHROPIC_MODEL : fillModel(p?.models?.[tier], { folder }));
   const modelSource = getSetting('llm_model') ? 'settings' : process.env.LLM_MODEL ? 'env' : 'default';
@@ -36,13 +45,21 @@ export function llmConfig() {
   // Fast tier: follow-up questions and per-record comments. Main tier: monthly review, anamnesis, report parsing.
   const modelFastSource = getSetting('llm_model_fast') ? 'settings' : process.env.LLM_MODEL_FAST ? 'env' : 'default';
   const modelFast = getSetting('llm_model_fast') || process.env.LLM_MODEL_FAST || dflt('fast') || model;
-  const enabled = Boolean(p) && (provider === 'custom' ? Boolean(customUrl && model) : keys[provider] && (!p.needsFolder || Boolean(folder)));
+  const consent = getSetting(AI_CONSENT) === consentFor(provider, customUrl);
+  const configured = allowedModel(model) && allowedModel(modelFast) && Boolean(p) && (provider === 'custom' ? Boolean(customUrl && model) : keys[provider] && (!p.needsFolder || Boolean(folder)));
+  const enabled = consent && configured;
   return {
-    provider, label: p?.label || '', caps: p?.caps || { pdf: false, images: false, schema: false },
+    configured, provider, label: p?.label || '', caps: p?.caps || { pdf: false, images: false, schema: false },
     baseUrl: provider === 'custom' ? customUrl : p?.baseUrl || null, customUrl, folder,
     model, modelSource, modelFast, modelFastSource, enabled, proxy: egressProxy(), keys,
     appUrl: (process.env.APP_URL || 'http://localhost:3001').replace(/\/$/, ''),
   };
+}
+
+// File preparation, lazy imports and retries can outlive a change of destination.
+function checkDestination(cfg) {
+  const now = llmConfig();
+  if (!now.enabled || ['provider', 'baseUrl', 'model', 'modelFast', 'folder'].some(k => now[k] !== cfg[k])) throw noKey();
 }
 
 function noKey() {
@@ -131,22 +148,22 @@ async function filesForModel(files, caps, { ocrImages = false, language } = {}) 
       // a scan, maybe with a printed stamp or header (the same rule as extracts.js)
       if (needsPageOcr(layer)) t = await recognised({ ...f, layers: layer.pages });
       if (!t) throw invalid('model_no_files');
-      texts.push(`${tr(language, 'aiContext.fileText', { file: f.name || 'document.pdf' })}\n${t}`);
+      texts.push(`${tr(language, 'aiContext.fileText', { file: 'document.pdf' })}\n${t}`);
     } else if (IMAGE_TYPES.includes(f.mimeType)) {
       if (caps.images) { imgs.push(f); continue; }
       const t = ocrImages ? await recognised(f) : '';
       if (!t) throw invalid('model_no_files');
-      texts.push(`${tr(language, 'aiContext.imageText', { file: f.name || 'image' })}\n${t}`);
+      texts.push(`${tr(language, 'aiContext.imageText', { file: 'image' })}\n${t}`);
     }
   }
-  return { pdfs, imgs, text: texts.join('\n\n') };
+  return { pdfs, imgs, text: maskAiText(texts.join('\n\n')) };
 }
 
 /** OpenAI-style chat completions with the configured service (OpenRouter or any compatible one). */
-async function chatCompletions({ messages, responseFormat, maxTokens = 16000, timeoutMs = 180_000, model: modelOverride } = {}) {
-  const cfg = llmConfig();
+async function chatCompletions(cfg, { messages, responseFormat, maxTokens = 16000, timeoutMs = 180_000, model: modelOverride } = {}) {
+  checkDestination(cfg);
   const p = PROVIDERS[cfg.provider];
-  if (!cfg.enabled || !p || p.kind === 'anthropic') throw noKey();
+  if (!cfg.enabled || !p || p.kind === 'anthropic' || !allowedModel(modelOverride || cfg.model)) throw noKey();
   const model = modelOverride || cfg.model;
   const openrouter = p.kind === 'openrouter';
   const headers = { 'content-type': 'application/json' };
@@ -164,6 +181,7 @@ async function chatCompletions({ messages, responseFormat, maxTokens = 16000, ti
     if (openrouter) Object.assign(body, { reasoning: { enabled: false, exclude: true }, provider: { data_collection: 'deny' } });
     if (responseFormat) body.response_format = responseFormat;
     // redirects are not followed: a service must not bounce the request (and the key) somewhere else
+    checkDestination(cfg);
     const r = await doFetch(`${cfg.baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
       .catch((e) => { throw Object.assign(new Error(`${p.label}: ${e.cause?.code || e.message}`), { code: e.name === 'TimeoutError' ? 'timeout' : 'network' }); });
     const j = await r.json().catch(() => ({}));
@@ -209,7 +227,7 @@ async function structuredWithCompat({ files = [], text = '', system, jsonSchema,
   const schemaLabel = prompt(language, 'jsonSchemaLabel');
   const prepared = await filesForModel(files, cfg.caps, { ocrImages: true, language });
   const content = [];
-  for (const f of prepared.pdfs) content.push({ type: 'file', file: { filename: f.name || 'document.pdf', file_data: toDataUrl(f) } });
+  for (const f of prepared.pdfs) content.push({ type: 'file', file: { filename: 'document.pdf', file_data: toDataUrl(f) } });
   for (const f of prepared.imgs) content.push({ type: 'image_url', image_url: { url: toDataUrl(f) } });
   if (prepared.text) content.push({ type: 'text', text: prepared.text });
   if (text.trim()) content.push({ type: 'text', text: text.trim() });
@@ -223,15 +241,15 @@ async function structuredWithCompat({ files = [], text = '', system, jsonSchema,
   const model = tier === 'fast' ? cfg.modelFast : cfg.model;
 
   let out;
-  if (!cfg.caps.schema) out = await chatCompletions({ messages, model });
+  if (!cfg.caps.schema) out = await chatCompletions(cfg, { messages, model });
   else {
     try {
-      out = await chatCompletions({ messages, model, responseFormat: { type: 'json_schema', json_schema: { name, strict: true, schema: jsonSchema } } });
+      out = await chatCompletions(cfg, { messages, model, responseFormat: { type: 'json_schema', json_schema: { name, strict: true, schema: jsonSchema } } });
     } catch (e) {
       // Models without structured output support: ask for JSON in plain text instead.
       if (e.code === 'provider' && e.status >= 400 && e.status < 500 && /response_format|json_schema|structured/i.test(e.message)) {
         messages[1].content[messages[1].content.length - 1].text += `\n${schemaLabel}\n${JSON.stringify(jsonSchema)}`;
-        out = await chatCompletions({ messages, model });
+        out = await chatCompletions(cfg, { messages, model });
       } else throw e;
     }
   }
@@ -252,10 +270,12 @@ async function structuredWithCompat({ files = [], text = '', system, jsonSchema,
 
 /** Provider-agnostic structured extraction. args: { files, text, system, jsonSchema, zodSchema, name, instruction, tier, language } */
 export async function parseStructured(args) {
+  args = { ...args, text: maskAiText(args.text ?? '') };
   const cfg = llmConfig();
   if (!cfg.enabled) throw noKey();
   if (cfg.provider === 'anthropic') {
     const { parseStructuredWithClaude } = await import('./claude.js');
+    checkDestination(cfg);
     return parseStructuredWithClaude({ ...args, model: args.tier === 'fast' ? cfg.modelFast : cfg.model });
   }
   return structuredWithCompat(args);
@@ -294,19 +314,21 @@ export async function llmChat({ system, user, images = [], files = [], maxTokens
   const model = tier === 'fast' ? cfg.modelFast : cfg.model;
   const imgs = images.filter((f) => ['image/jpeg', 'image/png', 'image/webp'].includes(f.mimeType)).slice(0, 6);
   const pdfs = files.filter((f) => f.mimeType === 'application/pdf').slice(0, 3);
+  user = maskAiText(user);
   const cacheable = String(user).length > 2000;
   const tag = promptTag(system);
   if (provider === 'anthropic') {
     const { claudeClient } = await import('./claude.js');
+    checkDestination(cfg);
     const content = [...pdfs.map((f) => ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data.toString('base64') } })), ...imgs.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mimeType, data: f.data.toString('base64') } })), { type: 'text', text: user, ...(cacheable ? { cache_control: { type: 'ephemeral' } } : {}) }];
     const r = await claudeClient().messages.create({ model, max_tokens: maxTokens, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content }] });
     return { text: r.content?.filter((c) => c.type === 'text').map((c) => c.text).join('\n') || '', usage: { input: r.usage?.input_tokens, output: r.usage?.output_tokens, cacheRead: r.usage?.cache_read_input_tokens || 0 }, model: r.model, truncated: r.stop_reason === 'max_tokens', promptTag: tag };
   }
   const prepared = await filesForModel([...pdfs, ...imgs], cfg.caps, { language });
   const userBlock = { type: 'text', text: prepared.text ? `${prepared.text}\n\n${user}` : user, ...(cacheable ? { cache_control: { type: 'ephemeral' } } : {}) };
-  const content = [...prepared.pdfs.map((f) => ({ type: 'file', file: { filename: f.name || 'document.pdf', file_data: toDataUrl(f) } })), ...prepared.imgs.map((f) => ({ type: 'image_url', image_url: { url: toDataUrl(f) } })), userBlock];
+  const content = [...prepared.pdfs.map((f) => ({ type: 'file', file: { filename: 'document.pdf', file_data: toDataUrl(f) } })), ...prepared.imgs.map((f) => ({ type: 'image_url', image_url: { url: toDataUrl(f) } })), userBlock];
   const systemMsg = { role: 'system', content: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] };
-  const r = await chatCompletions({ messages: [systemMsg, { role: 'user', content }], maxTokens, timeoutMs, model });
+  const r = await chatCompletions(cfg, { messages: [systemMsg, { role: 'user', content }], maxTokens, timeoutMs, model });
   return { text: r.text, usage: { input: r.usage.prompt_tokens, output: r.usage.completion_tokens, cacheRead: r.usage.prompt_tokens_details?.cached_tokens || 0 }, model: r.model, truncated: r.finish === 'length', promptTag: tag };
 }
 
@@ -320,10 +342,11 @@ export async function llmPing(tier = 'main', language) {
   const t0 = Date.now();
   if (provider === 'anthropic') {
     const { claudeClient } = await import('./claude.js');
+    checkDestination(cfg);
     const r = await claudeClient().messages.create({ model, max_tokens: 20, messages: [{ role: 'user', content: question }] });
     return { provider, tier, model: r.model, reply: r.content?.[0]?.text || '', ms: Date.now() - t0 };
   }
-  const r = await chatCompletions({ messages: [{ role: 'user', content: question }], maxTokens: 20, timeoutMs: 30_000, model });
+  const r = await chatCompletions(cfg, { messages: [{ role: 'user', content: question }], maxTokens: 20, timeoutMs: 30_000, model });
   return { provider, tier, model: r.model, reply: r.text, ms: Date.now() - t0 };
 }
 
@@ -334,6 +357,7 @@ export async function openrouterModels(q = '') {
   const j = await r.json();
   const needle = q.trim().toLowerCase();
   return (j.data || [])
+    .filter((m) => allowedModel(m.id))
     .filter((m) => !needle || m.id.toLowerCase().includes(needle) || (m.name || '').toLowerCase().includes(needle))
     .map((m) => ({
       id: m.id, name: m.name, context: m.context_length,

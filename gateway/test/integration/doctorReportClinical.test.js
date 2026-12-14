@@ -42,6 +42,8 @@ test('doctor PDF reports medication-specific adherence, nadir progression, missi
   await commitManual(USER_ID, { date: '2025-01-02', rows: [{ key: 'HGB', value: '125', unit: 'г/л', refLow: 120, refHigh: 160 }] }, { tz });
   await commitManual(USER_ID, { date: '2025-01-03', rows: [{ key: 'HGB', value: '<9', unit: 'ммоль/л', refLow: 8, refHigh: 11 }] }, { tz });
 
+  await commitManual(USER_ID, { date: '2025-01-03', rows: [{ key: 'ALT', value: '<0.001', refLow: 0, refHigh: 0.002 }] }, { tz });
+
   const response = await app.inject('/report/doctor.pdf?sections=therapy,imaging,labs&from=2025-01-02&to=2025-01-03');
   assert.equal(response.statusCode, 200);
   assert.equal(response.headers['content-type'], 'application/pdf');
@@ -50,9 +52,10 @@ test('doctor PDF reports medication-specific adherence, nadir progression, missi
   const text = (await pdfTextPages(response.rawPayload)).pages.join(' ').replace(/\s+/g, ' ');
   assert.match(text, /Fixture A.*Doses in the period: 2 of 2 scheduled dose days \(100%\)\. Skipped on purpose: 0/);
   assert.match(text, /OTHER MEDICATION.*Fixture B/);
-  assert.match(text, /11\/01\/24 2 100 — baseline/);
-  assert.match(text, /12\/01\/24 2 40 -60% partial response/);
+  // The November baseline and December nadir still drive the January comparison.
+  assert.doesNotMatch(text, /(?:11|12)\/01\/24/);
   assert.match(text, /01\/02\/25 2 60 -40% progressive disease/);
   assert.match(text, /01\/03\/25 1 — — not assessed/);
+  assert.match(text, /ALT <0\.001 01\/03\/25/);
   assert.match(text, /<9 01\/03\/25 125 g\/L \(01\/02\/25\) 8–11 mmol\/L/);
 });

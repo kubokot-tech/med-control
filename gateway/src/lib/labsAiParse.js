@@ -4,7 +4,11 @@
  */
 import { z } from 'zod';
 import crypto from 'node:crypto';
-import { parseStructured } from './llm.js';
+import { maskAiText } from './aiPrivacy.js';
+import { invalid } from './errors.js';
+import { pdfTextPages } from './pdfText.js';
+import { needsPageOcr, ocrFile } from './ocr.js';
+import { llmConfig, parseStructured } from './llm.js';
 import { prompt } from './aiPrompts.js';
 import { normalizeLanguage } from '../../../shared/format.js';
 
@@ -54,12 +58,41 @@ export const LABS_JSON_SCHEMA = {
   },
 };
 
-/** files: [{ mimeType, data, name }] → { sha256, lab_name, doc_date, observations, warnings, model, usage } */
-export async function parseLabsWithAi({ buf, filename, mimeType = 'application/pdf', language }) {
+// The preview and submission use the same path for vision-capable and text-only models.
+// A local OCR failure must never fall back to uploading a scan.
+const MAX_CHARS = 100_000;
+function checkedText(value) {
+  if (typeof value !== 'string' || value.length > MAX_CHARS) throw invalid('lab_ai_too_long');
+  const text = maskAiText(value, { lab: true });
+  if (!/[\p{L}]/u.test(text)) throw invalid('lab_ai_no_text');
+  return text;
+}
+
+export async function labAiPreview({ buf, mimeType = 'application/pdf', language }) {
+  const cfg = llmConfig();
+  if (!cfg.enabled) throw invalid('ai_consent_needed');
+  const layer = mimeType === 'application/pdf' ? await pdfTextPages(buf).catch(() => null) : null;
+  let text = layer?.text;
+  if (!layer || needsPageOcr(layer)) {
+    const ocr = await ocrFile({ mimeType, data: buf, layers: layer?.pages, language }).catch(() => null);
+    if (ocr?.text) text = ocr.text;
+  }
+  if (!text?.trim()) throw invalid('lab_ai_no_text');
+  return { text: checkedText(text), sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+    recipient: cfg.provider === 'custom' ? cfg.customUrl : cfg.label, model: cfg.model };
+}
+
+export async function parseLabsWithAi({ buf, preview: approved, language }) {
+  if (approved?.confirmed !== true) throw invalid('ai_consent_needed');
+  const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+  if (approved.sha256 !== sha256) throw invalid('lab_layout_file_mismatch');
+  const cfg = llmConfig();
+  if (!cfg.enabled || approved.recipient !== (cfg.provider === 'custom' ? cfg.customUrl : cfg.label) || approved.model !== cfg.model) {
+    throw invalid('ai_consent_needed');
+  }
   const r = await parseStructured({
-    files: [{ mimeType, data: buf, name: filename }], system: prompt(language, 'labsParse'), jsonSchema: LABS_JSON_SCHEMA, zodSchema: labsParseSchema(language), name: 'labs',
+    text: checkedText(approved.text), system: prompt(language, 'labsParse'), jsonSchema: LABS_JSON_SCHEMA, zodSchema: labsParseSchema(language), name: 'labs',
     instruction: prompt(language, 'labsParseInstruction'), tier: 'main', language,
   });
-  const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   return { sha256, ...r.data, model: r.model, usage: r.usage };
 }

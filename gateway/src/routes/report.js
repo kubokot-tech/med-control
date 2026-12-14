@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import { pool } from '../lib/db.js';
 import { dayStatuses } from '../lib/medsDays.js';
-import { DEFAULT_TZ, todayKey, addDays, dayRange } from '../lib/dates.js';
+import { DEFAULT_TZ, todayKey, reportRange, dayRange } from '../lib/dates.js';
 import { entry as catalogEntry, keyKeys, markerShort } from '../lib/canonical.js';
 import { flag, refText } from '../lib/labsQuery.js';
 import { computeRecist, responseLabel } from '../lib/recist.js';
@@ -32,13 +32,13 @@ async function briefAnamnesis(full, language) {
   const hash = 'v2:' + createHash('sha256').update(language === DEFAULT_LANGUAGE ? full : `${language}\n${full}`).digest('hex').slice(0, 16);
   try { const c = JSON.parse(getSetting('anamnesis_brief') || 'null'); if (c?.hash === hash && c.text) return { text: c.text, cached: true }; } catch { /* ignore */ }
   const out = await llmChat({ system: prompt(language, 'briefSystem'), user: t(language, 'aiContext.briefUser', { prompt: prompt(language, 'brief'), text: full }), maxTokens: 1600, tier: 'fast', language });
+  if (!out.text.trim()) return null;
   const text = out.text.trim() + (out.truncated ? t(language, 'doctorReport.anamnesis.truncated') : '');
   if (text) await setSetting('anamnesis_brief', JSON.stringify({ hash, text, model: out.model, at: new Date().toISOString() }));
   return { text, cached: false, model: out.model };
 }
 
 const FONT_DIR = fileURLToPath(new URL('../../fonts/', import.meta.url));
-const DAY_RX = /^\d{4}-\d{2}-\d{2}$/;
 const C = { fg: '#1e2a36', fg2: '#56657a', fg3: '#7d8a99', accent: '#1f5fa6', soft: '#e4edf9', warn: '#a8641e', warnBg: '#fbeedb', danger: '#8b2e2e', border: '#dbe3ec', surface2: '#e7edf4' };
 const dayOf = (ts, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
 // Stored visit questions may be in either language, whichever was set when they were made.
@@ -59,9 +59,11 @@ export default async function reportRoutes(app) {
     const fmtDay = (k) => f.date(k, { day: 'numeric', month: 'long', year: 'numeric' });
     const fmtShort = (k) => f.date(k, { day: '2-digit', month: '2-digit', year: '2-digit' });
     const fmtNum = (v) => f.number(v, { maximumFractionDigits: 2 });
+    const fmtLab = (v) => f.number(v, { maximumSignificantDigits: 15 });
     const today = todayKey(tz);
-    const to = DAY_RX.test(req.query?.to || '') ? req.query.to : today;
-    const from = DAY_RX.test(req.query?.from || '') ? req.query.from : addDays(to, -90);
+    const requestedPeriod = reportRange(req.query || {}, today, 90);
+    if (!requestedPeriod) return reply.code(400).send({ error: 'report_period_invalid' });
+    const { from, to } = requestedPeriod;
 
     const q0 = req.query || {};
     const selected = q0.sections === undefined
@@ -75,6 +77,12 @@ export default async function reportRoutes(app) {
     const allMilestones = q0.milestones === 'all';
     const allLabs = q0.labs === 'all';
     const anamnesisMode = q0.anamnesis === 'brief' ? 'brief' : 'full';
+    const full = on('anamnesis') ? (getSetting('anamnesis') || '').trim() : '';
+    let brief;
+    if (full && anamnesisMode === 'brief') {
+      brief = await briefAnamnesis(full, language).catch(() => null);
+      if (!brief?.text?.trim()) return reply.code(422).send({ error: 'report_brief_failed' });
+    }
     // Visit questions: the next planned appointment with a prepared list, else the latest one that has it
     const qa = withQuestions ? await pool.query(`select date::text as date, doctor, questions, questions_at from appointments where user_id = $1 and questions is not null
       order by (status = 'planned' and date >= $2) desc, date desc limit 1`, [userId, today]) : { rows: [] };
@@ -84,16 +92,17 @@ export default async function reportRoutes(app) {
       pool.query(`select r.start_date::text as start_date, m.id as med_id, m.name, m.role, m.instructions, ri.id as item_id, ri.dose_value, ri.dose_unit, ri.frequency_rule, ri.schedule_days, ri.interval_days, ri.time_windows, ri.times_per_day
                   from regimens r join regimen_items ri on ri.regimen_id = r.id join medications m on m.id = ri.medication_id
                   where r.user_id = $1 and (r.end_date is null or r.end_date > now()) order by (m.role = 'systemic') desc, m.sort_order, r.start_date desc`, [userId]),
-      pool.query(`select regimen_item_id, effective_from::text as effective_from, dose_value, dose_unit, reason from dose_changes where user_id = $1 order by effective_from`, [userId]),
+      pool.query(`select regimen_item_id, effective_from::text as effective_from, dose_value, dose_unit, reason from dose_changes where user_id = $1 and effective_from between $2 and $3 order by effective_from`, [userId, from, to]),
       allMilestones ? pool.query(`select date::text as date, kind, tone, title, notes from milestones where user_id = $1 and kind <> 'ai_review' order by date`, [userId]) : pool.query(`select date::text as date, kind, tone, title, notes from milestones where user_id = $1 and date between $2 and $3 and kind <> 'ai_review' order by date`, [userId, from, to]),
-      pool.query(`select id, study_date::text as date, modality, body_region, response, impression_text from imaging_studies where user_id = $1 order by study_date`, [userId]),
+      pool.query(`select id, study_date::text as date, modality, body_region, response, impression_text from imaging_studies where user_id = $1 and study_date <= $2 order by study_date`, [userId, to]),
       pool.query(`select id, name, location, is_target, retired from lesions where user_id = $1`, [userId]),
       pool.query(`select lesion_id, study_id, size_mm from lesion_measurements where user_id = $1`, [userId]),
       pool.query(`select t.canonical_key as key, t.category, r.collected_at, r.value_numeric, r.value_text, r.unit_canonical, r.ref_low, r.ref_high, r.lab_name
                   from lab_results_eff r join lab_tests t on t.id = r.test_id
-                  where r.user_id = $1 and t.canonical_key is not null order by t.canonical_key, r.collected_at desc`, [userId]),
+                  where r.user_id = $1 and t.canonical_key is not null
+                    and (r.collected_at at time zone $4)::date between $2 and $3 order by t.canonical_key, r.collected_at desc`, [userId, from, to, tz]),
       pool.query(`select * from symptom_entries where user_id = $1 and date between $2 and $3 order by date`, [userId, from, to]),
-      pool.query(`select triggered_at, status, context from alerts where user_id = $1 and triggered_at::date between $2 and $3 order by triggered_at desc`, [userId, from, to]),
+      pool.query(`select triggered_at, status, context from alerts where user_id = $1 and (triggered_at at time zone $4)::date between $2 and $3 order by triggered_at desc`, [userId, from, to, tz]),
       pool.query(`select count(*)::int as n, min(doc_date) as first, max(doc_date) as last from ingest_documents where user_id = $1 and doc_date between $2 and $3`, [userId, from, to]),
     ]);
 
@@ -134,13 +143,13 @@ export default async function reportRoutes(app) {
       const show = (row, v) => u.toDisplay(key, Number(v), row.unit_canonical).value;
       labRows.push({
         key, name: markerShort(key, u.language), isKey,
-        last: last.value_numeric != null ? comparatorOf(last.value_text) + fmtNum(show(last, last.value_numeric)) : (last.value_text || '—'),
+        last: last.value_numeric != null ? comparatorOf(last.value_text) + fmtLab(show(last, last.value_numeric)) : (last.value_text || '—'),
         lastDate: dayOf(last.collected_at, tz),
-        prev: prev ? (prev.value_numeric != null ? comparatorOf(prev.value_text) + fmtNum(show(prev, prev.value_numeric)) : (prev.value_text || '—')) +
+        prev: prev ? (prev.value_numeric != null ? comparatorOf(prev.value_text) + fmtLab(show(prev, prev.value_numeric)) : (prev.value_text || '—')) +
           (prev.unit_canonical !== last.unit_canonical ? ' ' + (u.unit(key, prev.unit_canonical) || '—') : '') : '—',
         prevDate: prev ? dayOf(prev.collected_at, tz) : '',
         unit: u.unit(key, last.unit_canonical) || '',
-        ref: refText(last.ref_low != null ? show(last, last.ref_low) : null, last.ref_high != null ? show(last, last.ref_high) : null, fmtNum) || '—',
+        ref: refText(last.ref_low != null ? show(last, last.ref_low) : null, last.ref_high != null ? show(last, last.ref_high) : null, fmtLab) || '—',
         flag: f,
         lab: last.lab_name || '',
       });
@@ -148,8 +157,10 @@ export default async function reportRoutes(app) {
     labRows.sort((a, b) => (a.isKey === b.isKey ? (a.flag && !b.flag ? -1 : !a.flag && b.flag ? 1 : 0) : a.isKey ? -1 : 1));
 
     // imaging
-    const studyList = studies.rows.map((s) => ({ id: s.id, date: s.date, modality: s.modality, region: s.body_region, response: s.response, impression: s.impression_text }));
-    const recist = computeRecist(studyList, lesions.rows.map((l) => ({ id: l.id, isTarget: l.is_target, retired: l.retired })), meas.rows.map((m) => ({ studyId: m.study_id, lesionId: m.lesion_id, sizeMm: m.size_mm })));
+    // Keep earlier measurements for baseline calculations only.
+    const history = studies.rows.map((s) => ({ id: s.id, date: s.date, modality: s.modality, region: s.body_region, response: s.response, impression: s.impression_text }));
+    const studyList = history.filter(s => s.date >= from);
+    const recist = computeRecist(history, lesions.rows.map((l) => ({ id: l.id, isTarget: l.is_target, retired: l.retired })), meas.rows.map((m) => ({ studyId: m.study_id, lesionId: m.lesion_id, sizeMm: m.size_mm }))).filter(r => r.date >= from);
 
     // symptoms summary
     const S = sym.rows;
@@ -238,13 +249,9 @@ export default async function reportRoutes(app) {
 
     // anamnesis (for a doctor who sees the patient for the first time)
     if (on('anamnesis')) {
-      const full = (getSetting('anamnesis') || '').trim();
       if (full) {
-        let text = full; let note = say('anamnesis.written');
-        if (anamnesisMode === 'brief') {
-          try { const b = await briefAnamnesis(full, language); if (b.text) { text = b.text; note = say('anamnesis.briefNote', { model: b.model ? ` ${b.model}` : '' }); } }
-          catch (e) { req.log.warn({ err: e.message }, 'brief anamnesis failed, using full'); }
-        }
+        const text = brief?.text ?? full;
+        const note = brief ? say('anamnesis.briefNote', { model: brief.model ? ` ${brief.model}` : '' }) : say('anamnesis.written');
         section(say(anamnesisMode === 'brief' ? 'anamnesis.titleBrief' : 'anamnesis.title'));
         muted(note);
         doc.moveDown(0.3);
@@ -304,9 +311,10 @@ export default async function reportRoutes(app) {
       if (recist.length) {
         doc.moveDown(0.3);
         table([say('col.date'), say('col.lesions'), say('col.sum'), say('col.fromBaseline'), 'RECIST 1.1'], recist.slice(-8).map((r) => [fmtShort(r.date), String(r.lesionCount), r.sum == null ? '—' : String(r.sum), r.changeFromBaselinePct == null || r.response === 'baseline' ? '—' : `${r.changeFromBaselinePct > 0 ? '+' : ''}${r.changeFromBaselinePct}%`, { text: responseLabel(r.response, language), color: r.response === 'PD' ? C.danger : r.response === 'PR' || r.response === 'CR' ? C.accent : C.fg, bold: true }]), [80, 70, 90, 100, W - 340]);
-        const targets = lesions.rows.filter((l) => l.is_target && !l.retired);
+        const recent = studyList.slice(-5);
+        const shown = new Set(meas.rows.filter(m => recent.some(s => s.id === m.study_id)).map(m => m.lesion_id));
+        const targets = lesions.rows.filter((l) => l.is_target && !l.retired && shown.has(l.id));
         if (targets.length) {
-          const recent = studyList.slice(-5);
           const sizeOf = (lid, sid) => { const m = meas.rows.find((x) => x.lesion_id === lid && x.study_id === sid); return m?.size_mm != null ? fmtNum(m.size_mm) : '—'; };
           table([say('col.lesion'), ...recent.map((s) => fmtShort(s.date))], targets.map((l) => [{ text: l.name + (l.location ? ` · ${l.location}` : ''), bold: true }, ...recent.map((s) => sizeOf(l.id, s.id))]), [W - 70 * recent.length, ...recent.map(() => 70)]);
           muted(say('imaging.sizes'));

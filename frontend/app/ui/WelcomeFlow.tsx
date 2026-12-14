@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useMessages, useTranslations } from 'use-intl';
 import Icon from './icons';
 import FileButton from './FileButton';
+import { enqueueLabReview, readLabQueue } from './labReviewQueue';
 import { comparatorOf } from '../../../shared/labBounds.js';
 import { apiFetch, flagFor, getToken } from './labUtils';
 import { errorRu } from './api';
+import AiConsent, { storeAI } from './AiConsent';
 import { useEdition } from './edition';
 
 type Preset = { id: string; name: string; status: 'ready' | 'example'; summary: string };
@@ -64,12 +66,14 @@ export default function WelcomeFlow() {
   const [anamnesis, setAnamnesis] = useState('');
   const [extractNote, setExtractNote] = useState<string | null>(null);
   const [provider, setProvider] = useState<ProviderId>('openrouter');
+  const [consent, setConsent] = useState(false);
   const [aiKey, setAiKey] = useState('');
   const [aiOk, setAiOk] = useState(false);
   // connecting AI needs the password once the grace after sign-in is over (gateway: 403 password_required)
   const [aiAskPassword, setAiAskPassword] = useState(false);
   const [aiPassword, setAiPassword] = useState('');
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [queued, setQueued] = useState(false);
   const [overview, setOverview] = useState<{ values: number; flagged: { name: string; value: string; unit: string }[] } | null>(null);
 
   useEffect(() => {
@@ -124,10 +128,11 @@ export default function WelcomeFlow() {
   }
 
   async function connectAi() {
+    if (!consent) return;
     setBusy(true); setErr(null); setAiOk(false);
     const confirm = aiPassword ? { password: aiPassword } : {};
     try {
-      const r = await apiFetch('/api/gateway/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, [KEY_FIELD[provider]]: aiKey.trim(), ...confirm }) });
+      const r = await apiFetch('/api/gateway/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, [KEY_FIELD[provider]]: aiKey.trim(), aiConsent: consent, ...confirm }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 403 && (j.error === 'password_required' || j.error === 'invalid_password')) {
         // nothing was saved: ask for the password and let the person press the button again
@@ -137,7 +142,7 @@ export default function WelcomeFlow() {
       }
       if (!r.ok) throw new Error(errorRu(j, `HTTP ${r.status}`));
       await send('/api/gateway/ai/ping', 'POST', { tier: 'fast' });
-      setAiKey(''); setAiOk(true); setAiAskPassword(false); setAiPassword('');
+      setAiKey(''); setConsent(false); setAiOk(true); setAiAskPassword(false); setAiPassword('');
     } catch {
       // a key that did not pass stays out of the settings: nothing half connected behind the person's back
       await send('/api/gateway/ai/settings', 'PUT', { [KEY_FIELD[provider]]: '', ...confirm }).catch(() => {});
@@ -145,21 +150,39 @@ export default function WelcomeFlow() {
     } finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (STEPS[step] !== 'labs' || busy) return;
+    let cancelled = false;
+    readLabQueue().then(({ files }) => {
+      if (!cancelled) setQueued(files.some(f => f.status === 'layout' || f.status === 'review'));
+    }).catch(() => { /* An actual storage failure is reported against the selected PDF below. */ });
+    return () => { cancelled = true; };
+  }, [step, busy]);
+
   async function uploadLabs(files: File[]) {
-    const list = files;
+    setBusy(true);
     const offset = uploads.length;
-    setUploads((u) => [...u, ...list.map((f) => ({ name: f.name, state: 'busy' as const }))]);
+    setUploads((u) => [...u, ...files.map((f) => ({ name: f.name, state: 'busy' as const }))]);
     const patch = (i: number, p: Partial<Upload>) => setUploads((u) => u.map((x, k) => (k === offset + i ? { ...x, ...p } : x)));
-    for (const [i, file] of list.entries()) {
+    for (const [i, file] of files.entries()) {
       try {
         const fd = new FormData();
         fd.append('file', file);
-        const r = await apiFetch('/api/gateway/labs/commit-pdf', { method: 'POST', body: fd });
+        const r = await apiFetch('/api/gateway/labs/commit-pdf?review=layout', { method: 'POST', body: fd });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(errorRu(j, `HTTP ${r.status}`));
-        patch(i, j.needsReview ? { state: 'review' } : j.already ? { state: 'duplicate' } : { state: 'done', inserted: j.inserted });
+        if (j.via === 'layout' || j.needsReview) {
+          if (!j.sha256) throw new Error(t('labs.queueError'));
+          try { await enqueueLabReview(file, j.sha256, j.aiAvailable); }
+          catch { throw new Error(t('labs.queueError')); }
+          setQueued(true);
+          patch(i, { state: 'review' });
+        } else {
+          patch(i, j.already ? { state: 'duplicate' } : { state: 'done', inserted: j.inserted });
+        }
       } catch (e: any) { patch(i, { state: 'error', error: String(e?.message || e) }); }
     }
+    setBusy(false);
   }
 
   useEffect(() => {
@@ -264,10 +287,10 @@ export default function WelcomeFlow() {
             <ul className="welcome__list">
               {(['labs', 'explain', 'visit', 'chat'] as const).map((k) => <li key={k}>{t(`ai.gives.${k}`)}</li>)}
             </ul>
-            <p className="muted welcome__note">{t('ai.data')}</p>
+            <p className="muted welcome__note">{t('ai.dataStore')}</p>
             <div className="seg" role="tablist">
-              {(['openrouter', 'anthropic', 'openai', 'gigachat'] as const).map((p) => (
-                <button key={p} type="button" role="tab" aria-selected={provider === p} className={`seg__btn ${provider === p ? 'seg__btn--active' : ''}`} onClick={() => { setProvider(p); setAiOk(false); setErr(null); }}>{t(`ai.tab.${p}`)}</button>
+              {(['openrouter', 'anthropic', 'openai', 'gigachat'] as const).filter((p) => !storeAI || p !== 'gigachat').map((p) => (
+                <button key={p} type="button" role="tab" disabled={busy} aria-selected={provider === p} className={`seg__btn ${provider === p ? 'seg__btn--active' : ''}`} onClick={() => { setProvider(p); setAiKey(''); setConsent(false); setAiPassword(''); setAiAskPassword(false); setAiOk(false); setErr(null); }}>{t(`ai.tab.${p}`)}</button>
               ))}
             </div>
             <ol className="welcome__list">
@@ -278,6 +301,8 @@ export default function WelcomeFlow() {
               <label htmlFor="welcome-key">{t(`ai.${provider}.keyLabel`)}</label>
               <input id="welcome-key" type="password" autoComplete="off" value={aiKey} onChange={(e) => { setAiKey(e.target.value); setAiOk(false); }} />
             </div>
+            {!aiOk && <AiConsent recipient={t(`ai.tab.${provider}`)} router={provider === 'openrouter'}
+              checked={consent} onChange={setConsent} disabled={busy} />}
             {aiAskPassword && (
               <div className="field">
                 <label htmlFor="welcome-password">{t('ai.passwordLabel')}</label>
@@ -285,9 +310,9 @@ export default function WelcomeFlow() {
                 <span className="muted welcome__note">{t('ai.passwordHint')}</span>
               </div>
             )}
-            <button type="button" className="btn btn--secondary" onClick={connectAi} disabled={busy || !aiKey.trim() || (aiAskPassword && !aiPassword)}>{busy ? t('ai.checking') : t('ai.connect')}</button>
+            <button type="button" className="btn btn--secondary" onClick={connectAi} disabled={busy || !consent || !aiKey.trim() || (aiAskPassword && !aiPassword)}>{busy ? t('ai.checking') : t('ai.connect')}</button>
             {aiOk && <div className="msg msg--ok">{t('ai.connected')}</div>}
-            <p className="muted welcome__note">{t('ai.other')}</p>
+            <p className="muted welcome__note">{t(storeAI ? 'ai.otherStore' : 'ai.other')}</p>
             {nav(() => go(step + 1), aiOk)}
           </>
         )}
@@ -295,19 +320,21 @@ export default function WelcomeFlow() {
         {name === 'labs' && (
           <>
             <div><h1 className="welcome__title">{t('labs.title')}</h1><p className="muted welcome__lead">{t('labs.lead')}</p></div>
-            <FileButton className="btn btn--secondary" multiple accept="application/pdf,.pdf" onFiles={uploadLabs}><Icon name="upload" />{t('labs.choose')}</FileButton>
+            <FileButton className="btn btn--secondary" multiple accept="application/pdf,.pdf" onFiles={uploadLabs} disabled={busy}><Icon name="upload" />{t('labs.choose')}</FileButton>
             {uploads.length > 0 && (
-              <div className="sheet__list">
+              <div className="sheet__list" aria-live="polite">
                 {uploads.map((u, i) => (
                   <div key={i} className="list-row welcome__upload">
                     <span>{u.name}</span>
-                    <span className="muted welcome__note">{u.state === 'done' ? t('labs.done', { n: u.inserted ?? 0 }) : t.rich(`labs.state.${u.state === 'error' ? 'error' : u.state}`, { reason: u.error || '', link: (c) => <Link href="/labs/upload">{c}</Link> })}</span>
+                    <span className="muted welcome__note">{u.state === 'done' ? t('labs.done', { n: u.inserted ?? 0 }) : t(`labs.state.${u.state}`, { reason: u.error || '' })}</span>
                   </div>
                 ))}
               </div>
             )}
             <p className="muted welcome__note">{t('labs.hint')}</p>
-            {nav(() => go(step + 1), uploads.some((u) => u.state === 'done' || u.state === 'duplicate'))}
+            {queued
+              ? nav(() => { window.location.href = '/labs/upload'; }, true, t('labs.review'))
+              : nav(() => go(step + 1), uploads.some((u) => u.state === 'done' || u.state === 'duplicate'))}
           </>
         )}
 

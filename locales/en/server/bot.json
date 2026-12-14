@@ -1,5 +1,5 @@
 {
-  "help": "Here is what I can do:\n• \"taken\" or \"+\" marks the main medication for today, \"taken levothyroxine\" marks a supportive one, \"skip\" records a skipped dose;\n• \"status\" shows today's doses;\n• a diary entry in one line: \"pressure 135/85, fatigue 2, weight 71, temp 37.1, wellbeing 4, sleep bad\" (you can start with \"yesterday\");\n• a lab PDF: I read it and save it to MedControl, you can send several files in a row. AI reads a report from an unknown lab, and you confirm the result.",
+  "help": "Here is what I can do:\n• \"taken\" or \"+\" marks the main medication for today, \"taken levothyroxine\" marks a supportive one, \"skip\" records a skipped dose;\n• \"status\" shows today's doses;\n• a diary entry in one line: \"pressure 135/85, fatigue 2, weight 71, temp 37.1, wellbeing 4, sleep bad\" (you can start with \"yesterday\");\n• lab PDFs — I save known formats directly. Review others in MedControl. I’ll ask before sending each report’s text to AI.",
   "dose": {
     "noActive": "No active medication.",
     "notFound": "I did not find \"{name}\" among the active medications.",
@@ -37,7 +37,7 @@
     "doseFailed": "Could not record it, try on the site"
   },
   "pdf": {
-    "aiRead": "🤖 I do not know this lab's format, so AI read the report ({model}).",
+    "aiRead": "🤖 AI draft ready ({model}). Check the results before saving.",
     "labUnknown": "lab not stated",
     "dateUnknown": "date not found",
     "aiSummary": "{lab}, {date}: {n, plural, one {# marker} other {# markers}}, {flagged} out of range.",
@@ -46,14 +46,31 @@
     "saveAsIs": "✅ Save as is",
     "cancel": "Cancel",
     "why": {
-      "format": "the format is unknown and no AI key is set",
+      "format": "unknown format",
       "empty": "the model found no lab results in the document",
       "tooBig": "the file is larger than 20 MB",
       "server": "server error"
     },
     "failed": "❌ Could not upload \"{file}\": {why}.\nUpload it on the site: {url}",
     "file": "file",
-    "only": "For now I accept only PDFs from the lab's patient portal. I do not read photos or screenshots."
+    "only": "For now I accept only PDFs from the lab's patient portal. I do not read photos or screenshots.",
+    "openReview": "Review in MedControl",
+    "useAi": "Read with AI",
+    "discard": "Remove from queue",
+    "unrecognized": "I couldn’t read “{file}” automatically. You can review it against the PDF in MedControl without AI. It stays in the inbox for 7 days after upload.",
+    "removed": "Removed from the MedControl inbox.",
+    "openLocal": "Open Labs → Upload → From Telegram in MedControl and select the file.",
+    "aiChanged": "No text sent. Check your AI settings and choose Read with AI again.",
+    "checkConsent": "Confirm sharing in the next message.",
+    "askConsent": "Send text from “{file}” to {recipient} (model {model})?\n\nThe service will receive text including lab results. The PDF and filename stay in MedControl. Automatic masking may miss personal information. Choose Review in MedControl to check and edit the text before sending.\n\nThis applies to this file only. The button expires in 10 minutes.",
+    "sendText": "Send text to AI",
+    "noSend": "Don’t send",
+    "notSent": "No text sent. You can review the file in MedControl without AI.",
+    "preparing": "Preparing text for recognition.",
+    "cannotRead": "Couldn’t prepare the text. Nothing was sent to AI.",
+    "aiFailed": "Couldn’t get a draft from AI. No results were saved.",
+    "processed": "Text sent with your permission.",
+    "expired": "This button is no longer available. Check the MedControl inbox."
   },
   "diary": {
     "saved": "📝 Diary for {when}: {summary}.",

@@ -17,7 +17,7 @@ use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::{app_name, data_dir, russian, stop, tr};
+use crate::{app_name, data_dir, russian, stop_for_update, tr};
 
 const SETTINGS_FILE: &str = "update.json";
 const BACKUP_DIR: &str = "update-backups";
@@ -38,18 +38,28 @@ fn settings_path(app: &AppHandle) -> Option<PathBuf> {
 
 /// Whether the app looks for updates when it starts. On unless the user turned it off.
 pub fn check_on_start(app: &AppHandle) -> bool {
-    settings_path(app)
-        .and_then(|p| fs::read_to_string(p).ok())
+    settings_path(app).map(|p| read_check(&p)).unwrap_or(true)
+}
+
+fn read_check(path: &Path) -> bool {
+    fs::read_to_string(path).ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("checkOnStart").and_then(|b| b.as_bool()))
         .unwrap_or(true)
 }
 
-pub fn set_check_on_start(app: &AppHandle, on: bool) {
-    if let Some(p) = settings_path(app) {
-        let _ = fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
-        let _ = fs::write(p, serde_json::json!({ "checkOnStart": on }).to_string());
+fn write_check(path: &Path, on: bool) -> io::Result<()> {
+    fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+    fs::write(path, serde_json::json!({ "checkOnStart": on }).to_string())
+}
+
+pub fn set_check_on_start(app: &AppHandle, on: bool) -> bool {
+    let saved = settings_path(app).is_some_and(|p| write_check(&p, on).is_ok());
+    crate::sync_update_menu(app);
+    if !saved {
+        error(tr("Не удалось сохранить настройку обновлений.", "Could not save your update preference."));
     }
+    saved
 }
 
 fn info(text: &str) {
@@ -137,7 +147,7 @@ fn offer(app: &AppHandle, update: Update, trigger: Trigger) {
     match answer {
         MessageDialogResult::Custom(b) if b == install => apply(app, &update),
         MessageDialogResult::Custom(b) if b == never => {
-            set_check_on_start(app, false);
+            if !set_check_on_start(app, false) { return; }
             info(if cfg!(target_os = "macos") {
                 tr(
                     "Проверка при запуске выключена. Проверить вручную или включить снова: меню МедКонтроль.",
@@ -145,8 +155,8 @@ fn offer(app: &AppHandle, update: Update, trigger: Trigger) {
                 )
             } else {
                 tr(
-                    "Проверка при запуске выключена. Чтобы включить её снова, удалите файл update.json в папке данных МедКонтроля (%APPDATA%\\MedControl).",
-                    "Checking at startup is off. To turn it back on, delete update.json in the MedControl data folder (%APPDATA%\\MedControl).",
+                    "Проверка при запуске выключена. В меню «Обновления» можно проверить версию вручную или снова включить проверку при запуске.",
+                    "Startup checks are off. Use the Updates menu to check manually or turn startup checks back on.",
                 )
             });
         }
@@ -169,7 +179,15 @@ fn apply(app: &AppHandle, update: &Update) {
     if let (Some(w), Ok(url)) = (app.get_webview_window("main"), splash_url().parse()) {
         let _ = w.navigate(url);
     }
-    stop(app);
+    if !stop_for_update(app) {
+        let message = tr(
+            "Обновление отменено. Не удалось подтвердить завершение работы с базой. Закройте МедКонтроль, откройте его снова и проверьте данные перед повторной попыткой.",
+            "Update cancelled. Could not confirm a clean database shutdown. Close MedControl, open it again and check your data before retrying.",
+        );
+        status(app, message);
+        error(message);
+        return;
+    }
 
     let saved = data_dir(app)
         .map_err(|e| io::Error::other(e))
@@ -316,6 +334,18 @@ mod tests {
         let long = "строка\n".repeat(400);
         let cut = notes_text(Some(&long), true);
         assert!(cut.chars().count() < 1000 && cut.ends_with(RELEASES));
+    }
+
+    #[test]
+    fn startup_checks_can_be_enabled_again() {
+        let dir = std::env::temp_dir().join(format!("mc-updates-pref-{}", std::process::id()));
+        let path = dir.join(SETTINGS_FILE);
+        assert!(read_check(&path));
+        write_check(&path, false).unwrap();
+        assert!(!read_check(&path));
+        write_check(&path, true).unwrap();
+        assert!(read_check(&path));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

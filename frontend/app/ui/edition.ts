@@ -7,7 +7,7 @@ export type Edition = { edition: 'server' | 'desktop'; platform?: 'server' | 'de
 const SERVER: Edition = { edition: 'server', unavailable: [] };
 const STATIC_IPAD: Edition = {
   edition: 'desktop',
-  unavailable: ['appleHealth', 'dicom', 'backups', 'passkeys', 'egress', 'telegram'],
+  unavailable: ['appleHealth', 'dicom', 'backups', 'passkeys', 'egress', 'telegram', 'mcp'],
 };
 const STATIC = process.env.NEXT_PUBLIC_STATIC_EXPORT === '1';
 const INITIAL: Edition = STATIC ? STATIC_IPAD : SERVER;

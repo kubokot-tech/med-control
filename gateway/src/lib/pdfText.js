@@ -14,6 +14,7 @@
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { traceStep } from './traceStep.js';
 
 const require = createRequire(import.meta.url);
@@ -25,7 +26,10 @@ export async function lib() {
     const warn = console.warn;
     console.warn = (...args) => { if (!/^Warning: Cannot (polyfill|load "@napi-rs\/canvas")/.test(String(args[0]))) warn(...args); };
     try { pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs'); } finally { console.warn = warn; }
-    pdfjs.GlobalWorkerOptions.workerSrc = require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs');
+    // pdf.js loads its worker with import(). A Windows drive letter is not a URL scheme.
+    // The iPad bundle serves the worker from its own /assets route in WKWebView.
+    const worker = require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = typeof document === 'undefined' ? pathToFileURL(worker).href : worker;
   }
   return pdfjs;
 }

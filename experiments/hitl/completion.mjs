@@ -1,3 +1,18 @@
+// Keep the lab date a calendar day. A timezone conversion can change it.
+export function collectionDate(value, locale = 'ru') {
+  let text = value.trim();
+  if (/^\d{8}$/.test(text)) {
+    text = locale === 'en'
+      ? text.replace(/^(....)(..)(..)$/, '$1-$2-$3')
+      : text.replace(/^(..)(..)(....)$/, '$1.$2.$3');
+  }
+  const local = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(text);
+  const iso = local ? `${local[3]}-${local[2]}-${local[1]}` : text;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso.startsWith('0000-')) return null;
+  const day = new Date(iso + 'T00:00:00Z');
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
 // A page that lost its last marked region needs an explicit decision, just
 // like a page where detection could not find a table in the first place.
 export function pendingReviewPages(source, marks) {

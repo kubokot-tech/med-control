@@ -83,5 +83,6 @@
     "copy": "Copy text",
     "downloaded": "The {size} KB file is downloading. Next: open the Claude or ChatGPT app, attach the file to a message and ask your question.",
     "copied": "Copied {n}K characters. Paste them into an AI chat as the first message."
-  }
+  },
+  "periodHint": "Dates filter labs, scans, visits and dated entries. History, current therapy, visit questions and selected notes can include other dates."
 }

@@ -32,10 +32,42 @@ async function transaction<T>(mode: IDBTransactionMode, work: (store: IDBObjectS
   });
 }
 
-export function readLabQueue() {
-  return transaction<Queue>('readonly', (store, result) => {
+// WKWebView can preview a File restored from IndexedDB but send an empty
+// multipart part for it. Only materialize the PDF being submitted, never the
+// whole queue or files still backed by a live picker selection.
+const restoredFiles = new WeakSet<File>();
+
+export async function uploadPdf(file: File): Promise<File> {
+  if (!restoredFiles.has(file)) return file;
+  const bytes = await file.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength !== file.size) throw new Error('file_unread');
+  return new File([bytes], file.name, { type: file.type || 'application/pdf', lastModified: file.lastModified });
+}
+
+export async function readLabQueue() {
+  const queue = await transaction<Queue>('readonly', (store, result) => {
     const request = store.get('queue');
     request.onsuccess = () => result(request.result ?? { revision: 0, files: [], active: null });
+  });
+  for (const entry of queue.files) restoredFiles.add(entry.file);
+  return queue;
+}
+
+// The welcome screen shares the upload queue. Read and append in one transaction
+// so revisiting setup cannot overwrite an unfinished review or its checkpoint.
+export function enqueueLabReview(file: File, sha256: string, aiAvailable?: boolean) {
+  return transaction<void>('readwrite', (store, result) => {
+    const request = store.get('queue');
+    request.onsuccess = () => {
+      const current: Queue = request.result ?? { revision: 0, files: [], active: null };
+      const existing = current.files.find(entry => 'sha256' in entry && entry.sha256 === sha256);
+      if (!existing) current.files.push({ id: 'layout-' + sha256, file, status: 'layout', sha256, aiAvailable });
+      const active = current.active ?? current.files.find(entry => entry.status === 'layout')?.id ?? null;
+      if (!existing || active !== current.active) {
+        store.put({ revision: current.revision + 1, files: current.files, active }, 'queue');
+      }
+      result();
+    };
   });
 }
 
